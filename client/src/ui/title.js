@@ -3,9 +3,12 @@ import { DECKS, DEFAULT_DECK } from '../../../shared/decks.js';
 import { DEFAULT_SCENE, SCENES } from '../../../shared/constants.js';
 import { h } from './dom.js';
 
-// The first screen: your name, your avatar (lookPicker.js: turning on its
-// stand as you pick), and create a room or join one by code. A ?room= link
-// fills the code in.
+// The first screens, one step at a time (the user's call, 2026-12-10):
+// first join a table by code or host a new one; then your name and avatar
+// (lookPicker.js: turning on its stand as you pick, remembered in this
+// browser); then into the room. A ?room= link fills the code in. If the
+// server turns you away (no such room, full), you're back at the first step
+// with why.
 
 function select(options, value, onchange) {
   return h('select', { onchange: e => onchange(e.target.value) },
@@ -17,8 +20,50 @@ export function createTitle(root, { profile, code, picker, onCreate, onJoin, onC
   let scene = DEFAULT_SCENE;
   let message = '';
   let busy = false;
+  /** 'start' (join or host), then 'look' (who you are) with what you chose: { kind: 'create' } or { kind: 'join', code, spectator }. */
+  let step = 'start';
+  let plan = null;
 
-  function render() {
+  function start() {
+    const codeInput = h('input.code', { placeholder: 'ABCDE', maxLength: 5, value: code, autocapitalize: 'characters',
+      'aria-label': 'Room code', oninput: e => { code = e.target.value; },
+    });
+    const join = (spectator = false) => {
+      code = codeInput.value.trim().toUpperCase();
+      if (!code) {
+        message = 'Type the room code you were given.';
+        render();
+        root.querySelector('input.code')?.focus();
+        return;
+      }
+      plan = { kind: 'join', code, spectator };
+      step = 'look';
+      message = '';
+      render();
+    };
+    codeInput.addEventListener('keydown', e => e.key === 'Enter' && join());
+    return h('div.panel.title.titleStart',
+      h('header.titleHeader', h('h1', 'Planning Poker'),
+        h('p.lead', 'Take a seat at the table and estimate together.')),
+      h('div.roomActions',
+        h('section.box', { 'aria-labelledby': 'join-heading' },
+          h('h2', { id: 'join-heading' }, 'Join a table'),
+          h('label', 'Room code', codeInput),
+          h('button.primary', { type: 'button', onclick: () => join() }, 'Join'),
+          h('button.link', { type: 'button', onclick: () => join(true) }, 'Join to watch'),
+        ),
+        h('section.box', { 'aria-labelledby': 'host-heading' },
+          h('h2', { id: 'host-heading' }, 'Host a new table'),
+          h('label', 'Card deck', select(Object.entries(DECKS).map(([id, d]) => [id, d.name]), deck, (v) => { deck = v; })),
+          h('label', 'Location', select(Object.entries(SCENES).map(([id, s]) => [id, s.name]), scene, (v) => { scene = v; })),
+          h('button.primary', { type: 'button', onclick: () => { plan = { kind: 'create' }; step = 'look'; message = ''; render(); } }, 'Create'),
+        ),
+      ),
+      message ? h('p.message', { role: 'alert' }, message) : null,
+    );
+  }
+
+  function look() {
     picker.edit(profile.avatar, (a) => {
       profile.avatar = a;
       onChange(profile);
@@ -30,58 +75,50 @@ export function createTitle(root, { profile, code, picker, onCreate, onJoin, onC
         onChange(profile);
       },
     });
-    const codeInput = h('input.code', { placeholder: 'ROOM CODE', maxLength: 5, value: code, autocapitalize: 'characters' });
-    const ready = () => {
+    const enter = () => {
       if (!sanitizeName(profile.name)) {
         message = 'Pick a name first.';
         render();
         root.querySelector('input.name')?.focus();
-        return false;
-      }
-      return true;
-    };
-    const join = (spectator = false) => {
-      if (!ready()) return;
-      code = codeInput.value.trim().toUpperCase();
-      if (!code) {
-        message = 'Type the room code you were given.';
-        render();
         return;
       }
       busy = true;
-      onJoin(code, { spectator });
+      message = '';
+      if (plan.kind === 'create') onCreate({ deck, scene });
+      else onJoin(plan.code, { spectator: plan.spectator });
       render();
     };
-
-    root.replaceChildren(h('div.panel.title',
-      h('h1', 'Planning Poker'),
-      h('p.lead', 'Build your avatar, take a seat, and estimate together.'),
-      h('label', 'Name', name),
+    name.addEventListener('keydown', e => e.key === 'Enter' && enter());
+    const where = plan.kind === 'create'
+      ? `Hosting a new table: ${SCENES[scene].name}, ${DECKS[deck].name} cards`
+      : `${plan.spectator ? 'Watching' : 'Joining'} table ${plan.code}`;
+    return h('div.panel.title.titleLook',
+      h('header.characterHeading',
+        h('h1', 'Your character'),
+        h('p.lead', where),
+        h('p.hint', 'Your look is remembered in this browser for next time.')),
+      h('label.nameField', 'Your name', name),
       picker.el,
-      h('div.split',
-        h('div.box',
-          h('h2', 'Join a room'),
-          codeInput,
-          h('button.primary', { type: 'button', disabled: busy, onclick: () => join() }, 'Join'),
-          h('button.link', { type: 'button', disabled: busy, onclick: () => join(true) }, 'Join to watch'),
-        ),
-        h('div.box',
-          h('h2', 'New room'),
-          select(Object.entries(DECKS).map(([id, d]) => [id, d.name]), deck, (v) => { deck = v; }),
-          select(Object.entries(SCENES).map(([id, s]) => [id, s.name]), scene, (v) => { scene = v; }),
-          h('button.primary', { type: 'button', disabled: busy, onclick: () => { if (!ready()) return; busy = true; onCreate({ deck, scene }); render(); } }, 'Create'),
-        ),
+      h('div.titleNav',
+        h('button.small', { type: 'button', disabled: busy, onclick: () => { step = 'start'; message = ''; render(); } }, 'Back'),
+        message ? h('p.message', { role: 'alert' }, message) : h('span'),
+        h('button.primary', { type: 'button', disabled: busy, onclick: enter },
+          busy ? 'Taking your seat…' : plan.spectator ? 'Watch' : 'Take a seat'),
       ),
-      message ? h('p.message', message) : null,
-    ));
-    codeInput.addEventListener('keydown', e => e.key === 'Enter' && join());
+    );
+  }
+
+  function render() {
+    root.replaceChildren(step === 'look' ? look() : start());
   }
 
   render();
   return {
+    /** Back to the first step (`text`: why, if the server turned you away). */
     show(text = '') {
       message = text;
       busy = false;
+      step = 'start';
       root.hidden = false;
       render();
     },

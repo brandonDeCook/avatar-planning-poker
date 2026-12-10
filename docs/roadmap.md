@@ -42,7 +42,7 @@ needs them.
 
 ## M2 Avatar builder, held cards (built, awaiting sign-off)
 
-- **Look** in the room's menu: the title's picker (ui/lookPicker.js) and
+- **Look** in the room's menu (removed in M4, the user's call): the title's picker (ui/lookPicker.js) and
   your name over the table; Done sends it.
 - The full outfit kit (bought by the user): mix-and-match top, trousers and
   boots from five styles, each in 3 colours, plus headwear, shoulders and
@@ -68,12 +68,28 @@ needs them.
   on a phone with 12 players), the tavern 15 % darker.
 - **Check:** the host switches scenes mid-session; phone frame rate.
 
-## M4 Reactions and feel
+## M4 Reactions and feel (done, pushed)
 
 - The reveal: a short countdown, the flip, consensus confetti; a big gap
   between the lowest and highest cards highlights those two players to talk.
 - Throw things at someone who's taking too long (paper balls), purely for fun.
 - Sounds: cards, reveal, emotes; a mute toggle.
+- Protocol 4: server-controlled three-second countdown, private votes until
+  the deadline, cancellation on reset/deck change, reconnect support.
+- A three-position deck gap selects low/high discussion participants;
+  complete agreement celebrates with bounded instanced confetti.
+- Paper-ball target picker, two-second server cooldown, no gameplay impact.
+- 12 imported user-supplied WAVs (under 2 MB); persistent mute and audio
+  unlocked by a user gesture. Source mapping: `client/scripts/import-sounds.ps1`.
+- The user's calls (2026-12-10): only the host reveals (and cancels); the
+  story is a paper in the middle of the table, tapped to read; quiet
+  background sound per location (tavern chatter, forest at night; generated
+  music tried and dropped); no Look button in the room; a loading screen; joining or
+  hosting first, then your character, then into the room; the look
+  remembered in the browser.
+- Finished: confetti bursts over the table (it had started above the view);
+  a bigger, slower paper ball thrown with a wind-up that lands on the table.
+  A real-phone check is still to do (M5).
 
 ## M5 Polish
 

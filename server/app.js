@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import express from 'express';
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
-import { EMOTES } from '../shared/constants.js';
+import { EMOTES, PAPER_COOLDOWN_MS } from '../shared/constants.js';
 import { EVENTS, PROTOCOL_VERSION } from '../shared/protocol.js';
 import { createLobby } from './lobby.js';
 
@@ -21,6 +21,7 @@ const MAX_MESSAGE_BYTES = 4096;
 const LIMITS = {
   [EVENTS.VOTE]: { rate: 4, burst: 8 },
   [EVENTS.EMOTE]: { rate: 2, burst: 5 },
+  [EVENTS.PAPER]: { rate: 1000 / PAPER_COOLDOWN_MS, burst: 1 },
   other: { rate: 3, burst: 8 },
 };
 const MAX_DROPPED = 100;
@@ -53,6 +54,7 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
   const lobby = createLobby({ pick: n => randomInt(n), makeToken: () => randomUUID() });
   /** socket.id → { room, id } */
   const seats = new Map();
+  const reveals = new Map();
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true, protocol: PROTOCOL_VERSION, connections: io.engine.clientsCount, rooms: lobby.rooms.size, players: lobby.players() });
@@ -60,8 +62,23 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
 
   /** Sends everyone connected in `room` their own view of it. */
   function broadcast(room) {
+    const pending = reveals.get(room);
+    if (pending?.at !== room.round.revealAt) {
+      if (pending) clearTimeout(pending.timer);
+      reveals.delete(room);
+      if (room.round.revealAt !== null) {
+        const at = room.round.revealAt;
+        const timer = setTimeout(() => {
+          reveals.delete(room);
+          room.finishReveal(now());
+          broadcast(room);
+        }, Math.max(1, at - now()));
+        timer.unref();
+        reveals.set(room, { at, timer });
+      }
+    }
     for (const [sid, at] of seats) {
-      if (at.room === room) io.to(sid).emit(EVENTS.STATE, room.view(at.id));
+      if (at.room === room) io.to(sid).emit(EVENTS.STATE, { ...room.view(at.id), serverNow: now() });
     }
   }
 
@@ -138,7 +155,7 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
 
     on(EVENTS.PROFILE, p => act((room, id) => room.profile(id, p)));
     on(EVENTS.VOTE, ({ card }) => act((room, id) => room.vote(id, card === null ? null : String(card))));
-    on(EVENTS.REVEAL, () => act((room, id) => room.reveal(id)));
+    on(EVENTS.REVEAL, () => act((room, id) => room.requestReveal(id, now())));
     on(EVENTS.RESET, ({ story }) => act((room, id) => room.reset(id, story)));
     on(EVENTS.STORY, ({ story }) => act((room, id) => room.story(id, story)));
     on(EVENTS.SETTINGS, p => act((room, id) => room.configure(id, { deck: p.deck, scene: p.scene })));
@@ -147,6 +164,12 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
       const at = seats.get(socket.id);
       if (!at || !EMOTES.includes(emote)) return;
       io.to(at.room.code).emit(EVENTS.EMOTE, { from: at.id, emote });
+    });
+
+    on(EVENTS.PAPER, ({ target }) => {
+      const at = seats.get(socket.id);
+      if (!at?.room.canThrow(at.id, target)) return;
+      io.to(at.room.code).emit(EVENTS.PAPER, { from: at.id, target });
     });
 
     socket.on('disconnect', () => {
@@ -172,6 +195,8 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
     },
     close() {
       clearInterval(sweep);
+      for (const { timer } of reveals.values()) clearTimeout(timer);
+      reveals.clear();
       return new Promise(resolve => io.close(() => resolve()));
     },
   };

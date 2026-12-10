@@ -7,6 +7,9 @@ import { textSprite } from './labels.js';
 import { loadModels } from './models.js';
 import { buildScene } from './scenes.js';
 import { TABLE, cardPlace, seatPlace } from './seats.js';
+import { createReactions } from './reactions.js';
+import { createStoryPaper } from './storyPaper.js';
+import { THROW_RELEASE } from './gestures.js';
 
 // The 3D room, seen through your own eyes (the user's call, 2026-12-10):
 // you sit in your chair, your body below you, everyone else round the table.
@@ -16,9 +19,11 @@ import { TABLE, cardPlace, seatPlace } from './seats.js';
 // nothing's happening. Drag to look round, scroll to zoom, double-click to
 // look back at the table. Watchers stand in a back corner. Third person
 // (the user's call, 2026-12-10, to see yourself as others do) puts the
-// camera up behind your chair, your whole avatar in view.
+// camera up behind your chair, your whole avatar in view. The story is a
+// sheet of paper in the middle of the table (storyPaper.js): tapping it
+// calls `onStory` (the HUD opens it to read).
 //
-// `createTableView(container)` → { setState(state), emote(fromId, emote), dispose() }
+// `createTableView(container, { lite, onStory })` → { setState(state), emote(fromId, emote), dispose() }
 
 export const EMOJI = { wave: '👋', 'thumbs-up': '👍', think: '🤔', laugh: '😂', facepalm: '🤦', cheer: '🎉' };
 
@@ -39,10 +44,12 @@ const EYE = { y: 1.28, forward: -0.07 };
 const LOOK = { yaw: 1.9, up: 0.5, down: 1.0 };
 /** Horizontal field of view (degrees) kept on any screen shape, within the vertical limits. */
 const FOV = { horizontal: 82, min: 50, max: 84 };
+/** A press that moves less than this (px) is a tap, not a look round. */
+const TAP_SLOP = 8;
 /** On a tall screen the hand of cards covers the bottom third: look a little lower so the table sits above it. */
 const PORTRAIT_TILT = -0.14;
 
-export function createTableView(container, { lite = false } = {}) {
+export function createTableView(container, { lite = false, onStory = () => {} } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: !lite });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, lite ? 1.5 : 2));
   // Phones keep their shadows (the user's call, 2026-12-10), on a smaller map.
@@ -51,6 +58,8 @@ export function createTableView(container, { lite = false } = {}) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  const reactions = createReactions(scene, { lite });
+  const storyPaper = createStoryPaper(scene);
   scene.background = new THREE.Color('#1a1410');
   const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
   scene.add(camera);
@@ -152,8 +161,15 @@ export function createTableView(container, { lite = false } = {}) {
   }
 
   function setState(state) {
+    const previous = lastState;
     lastState = state;
+    if (previous?.code !== state.code || previous?.round.number !== state.round.number || previous?.deck !== state.deck
+      || previous?.scene !== state.scene || (previous?.round.revealed && !state.round.revealed)) reactions.clear();
+    if (previous?.code === state.code && previous.round.number === state.round.number
+      && !previous.round.revealed && state.round.revealed && state.round.summary?.celebrate) reactions.celebrate();
     setScene(state.scene);
+    if (state.you) storyPaper.set(state.round.number, state.round.story ?? '');
+    else storyPaper.hide();
     if (!models) return;
     meId = state.you?.id ?? null;
     const seated = state.players.filter(p => p.seat !== null);
@@ -196,7 +212,9 @@ export function createTableView(container, { lite = false } = {}) {
       if (person.seat !== p.seat) seat(person, p.seat);
 
       // Name tags over everyone else (yours would sit in your eyes).
-      const text = mine ? '' : tagText(p);
+      const discussion = state.round.revealed ? state.round.summary?.discussion : null;
+      const extreme = discussion?.low === p.id ? 'Low' : discussion?.high === p.id ? 'High' : null;
+      const text = mine ? '' : `${tagText(p)}${extreme ? ` · ${extreme}: ${p.card}` : ''}`;
       if (text !== person.tagText) {
         if (person.tag) {
           person.avatar.group.remove(person.tag);
@@ -204,7 +222,11 @@ export function createTableView(container, { lite = false } = {}) {
           person.tag = null;
         }
         if (text) {
-          person.tag = textSprite(text, { color: p.connected ? '#2b2118' : '#8a8178' });
+          person.tag = textSprite(text, {
+            color: p.connected ? '#2b2118' : '#8a8178',
+            background: extreme ? '#ffe398' : 'rgba(255,250,240,0.92)',
+            border: extreme ? '#9d6100' : '#2b2118',
+          });
           person.tag.position.y = person.avatar.headTop + 0.12;
           person.avatar.group.add(person.tag);
         }
@@ -232,6 +254,7 @@ export function createTableView(container, { lite = false } = {}) {
       } else {
         card.layWant = 0;
         card.delay = 0;
+        person.reach = -1;
       }
     }
 
@@ -260,6 +283,20 @@ export function createTableView(container, { lite = false } = {}) {
     focus = { id: fromId, until: time + FOCUS_SECONDS };
   }
 
+  function paper(fromId, targetId) {
+    const from = people.get(fromId);
+    const target = people.get(targetId);
+    if (!from || !target) return;
+    // They throw it; it leaves the hand mid-swing, hits the target's chest and drops on the table in front of them.
+    from.avatar.gesture('throw');
+    const release = new THREE.Vector3();
+    const end = target.avatar.group.position.clone().add(new THREE.Vector3(0, 1.0, 0));
+    const rest = target.card.spot.clone().lerp(new THREE.Vector3(0, TABLE.height, 0), 0.25);
+    rest.y = TABLE.height + 0.05;
+    reactions.throwPaper(() => from.avatar.handPosition(release), end, rest, THROW_RELEASE);
+    focus = { id: targetId, until: time + FOCUS_SECONDS };
+  }
+
   /** Who `person` is looking at now: whoever acted last, else someone they glance at now and then (or no one). */
   function lookTarget(id, person) {
     if (focus.id && focus.id !== id && time < focus.until && people.has(focus.id)) return people.get(focus.id);
@@ -276,12 +313,29 @@ export function createTableView(container, { lite = false } = {}) {
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
   let dragging = null;
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  /** Whether the screen point under `e` is on the story paper. */
+  function onPaper(e) {
+    if (!storyPaper.mesh.visible) return false;
+    const rect = canvas.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    return raycaster.intersectObject(storyPaper.mesh).length > 0;
+  }
   canvas.addEventListener('pointerdown', (e) => {
-    dragging = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    dragging = { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!dragging || dragging.id !== e.pointerId) return;
+    if (!dragging) {
+      // A mouse over the paper: it lights up and the pointer says you can tap it.
+      const over = e.pointerType === 'mouse' && onPaper(e);
+      storyPaper.hover(over);
+      canvas.style.cursor = over ? 'pointer' : '';
+      return;
+    }
+    if (dragging.id !== e.pointerId) return;
     const speed = 0.005 / view.zoom;
     view.yaw = THREE.MathUtils.clamp(view.yaw + (e.clientX - dragging.x) * speed, -LOOK.yaw, LOOK.yaw);
     view.pitch = THREE.MathUtils.clamp(view.pitch + (e.clientY - dragging.y) * speed, -LOOK.down, LOOK.up);
@@ -290,7 +344,11 @@ export function createTableView(container, { lite = false } = {}) {
     aimCamera();
   });
   const stop = () => { dragging = null; };
-  canvas.addEventListener('pointerup', stop);
+  canvas.addEventListener('pointerup', (e) => {
+    const tap = dragging && Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY) < TAP_SLOP;
+    stop();
+    if (tap && onPaper(e)) onStory();
+  });
   canvas.addEventListener('pointercancel', stop);
   canvas.addEventListener('dblclick', () => {
     view.yaw = view.pitch = 0;
@@ -371,12 +429,15 @@ export function createTableView(container, { lite = false } = {}) {
       person.bubbles = person.bubbles.filter(b => b.age < EMOTE_SECONDS);
     }
     place?.tick(dt, time);
+    reactions.tick(dt);
+    storyPaper.tick(dt, camera);
     renderer.render(scene, camera);
   });
 
   return {
     setState,
     emote,
+    paper,
     scene,
     camera,
     renderer,
@@ -392,6 +453,8 @@ export function createTableView(container, { lite = false } = {}) {
     /** Dev: swap every avatar (after a model change). */
     rebuildPeople,
     dispose() {
+      reactions.dispose();
+      storyPaper.dispose();
       observer.disconnect();
       renderer.setAnimationLoop(null);
       renderer.dispose();

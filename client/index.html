@@ -7,8 +7,40 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600&family=Lilita+One&display=swap" rel="stylesheet" />
+    <style>
+      /* The loading screen, styled here so it shows before any script or stylesheet arrives (game.js fills the bar and lifts it). */
+      #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px;
+        background: radial-gradient(circle at 50% 40%, #4a3424, #1a1410 70%); color: #fffaf0;
+        font-family: 'Fredoka', system-ui, sans-serif; transition: opacity 0.5s; }
+      #loading.done { opacity: 0; pointer-events: none; }
+      #loading .loadingCard { display: grid; gap: 14px; justify-items: center; text-align: center; width: min(360px, 100%); }
+      #loading h1 { margin: 0; font: 400 2.6rem 'Lilita One', 'Fredoka', system-ui, sans-serif; letter-spacing: 0.02em; }
+      #loading p { margin: 0; }
+      #loading .fan { position: relative; width: 120px; height: 92px; margin-bottom: 6px; }
+      #loading .fan span { position: absolute; left: 38px; top: 6px; width: 44px; height: 64px; border: 3px solid #2b2118; border-radius: 7px;
+        background: #fffaf0; color: #2b2118; font: 400 1.4rem 'Lilita One', system-ui, sans-serif; display: grid; place-items: center;
+        transform-origin: 50% 120%; animation: deal 2.4s ease-in-out infinite; }
+      #loading .fan span:nth-child(1) { --turn: -24deg; }
+      #loading .fan span:nth-child(2) { --turn: 0deg; animation-delay: 0.15s; }
+      #loading .fan span:nth-child(3) { --turn: 24deg; animation-delay: 0.3s; }
+      @keyframes deal { 0%, 100% { transform: rotate(0deg); } 35%, 70% { transform: rotate(var(--turn)); } }
+      @media (prefers-reduced-motion: reduce) { #loading .fan span { animation: none; transform: rotate(var(--turn)); } }
+      #loading .loadingBar { width: 100%; height: 14px; border: 3px solid #2b2118; border-radius: 10px; background: #2b2118; overflow: hidden; }
+      #loading .loadingBar span { display: block; height: 100%; width: 0; background: #f8ca52; border-radius: 6px; transition: width 0.25s; }
+      #loading .loadingText { opacity: 0.8; font-size: 0.95rem; }
+      #loading .loadingError button { margin-top: 10px; font: inherit; padding: 6px 14px; border-radius: 10px; border: 3px solid #2b2118; background: #fffaf0; color: #2b2118; cursor: pointer; }
+    </style>
   </head>
   <body>
+    <div id="loading" role="status" aria-live="polite">
+      <div class="loadingCard">
+        <div class="fan" aria-hidden="true"><span>3</span><span>5</span><span>8</span></div>
+        <h1>Planning Poker</h1>
+        <p>Setting up the table…</p>
+        <div class="loadingBar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+        <p class="loadingText">Loading 0 %</p>
+      </div>
+    </div>
     <div id="world"></div>
     <div id="hud"></div>
     <div id="title"></div>

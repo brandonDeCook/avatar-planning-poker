@@ -1,16 +1,17 @@
 import { sanitizeAvatar, sanitizeName } from '../shared/avatar.js';
-import { DEFAULT_SCENE, MAX_SEATS, MAX_SPECTATORS, MAX_STORY, SCENES } from '../shared/constants.js';
+import { DEFAULT_SCENE, MAX_SEATS, MAX_SPECTATORS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
 import { DECKS, isCard, summarize } from '../shared/decks.js';
 import { REJOIN_SECONDS } from '../shared/protocol.js';
+import { allAgree, discussionPair } from '../shared/reactions.js';
 
 // One planning-poker room: who's in it, where they sit, and the round being
 // played. Pure: no sockets and no clock; `now` (ms) comes in from the lobby.
 // Every method returns `true` when something changed (the server then sends
 // everyone the new state), or an error reason the client is told.
 //
-// Rules (docs/game-design.md): anyone at the table can vote, reveal, start a
-// new round and rename the story; only the host changes the deck or the
-// scene. Votes stay hidden (`voted`) until the reveal and are locked after it.
+// Rules (docs/game-design.md): anyone at the table can vote, start a new
+// round and rename the story; only the host reveals (the user's call,
+// 2026-12-10), cancels a reveal, and changes the deck or the scene. Votes stay hidden (`voted`) until the reveal and are locked after it.
 
 export function cleanStory(raw) {
   if (typeof raw !== 'string') return '';
@@ -23,7 +24,7 @@ export function createRoom({ code, deck, scene }) {
   const players = new Map();
   let hostId = null;
   let joins = 0;
-  const round = { number: 1, story: '', revealed: false, summary: null };
+  const round = { number: 1, story: '', revealed: false, revealAt: null, summary: null };
   const settings = {
     deck: DECKS[deck] ? deck : 'fibonacci',
     scene: SCENES[scene] ? scene : DEFAULT_SCENE,
@@ -46,6 +47,7 @@ export function createRoom({ code, deck, scene }) {
   function clearVotes() {
     for (const p of players.values()) p.card = null;
     round.revealed = false;
+    round.revealAt = null;
     round.summary = null;
   }
 
@@ -101,6 +103,7 @@ export function createRoom({ code, deck, scene }) {
     profile(id, { name, avatar, spectator } = {}) {
       const p = players.get(id);
       if (!p) return 'no-seat';
+      if (round.revealAt !== null && spectator !== undefined) return 'bad-request';
       if (name !== undefined) {
         const clean = sanitizeName(name);
         if (!clean) return 'bad-request';
@@ -122,7 +125,7 @@ export function createRoom({ code, deck, scene }) {
     vote(id, card) {
       const p = players.get(id);
       if (!p || p.seat === null) return 'no-seat';
-      if (round.revealed) return 'bad-request';
+      if (round.revealed || round.revealAt !== null) return 'bad-request';
       if (card === null) {
         if (p.card === null) return false;
         p.card = null;
@@ -134,18 +137,50 @@ export function createRoom({ code, deck, scene }) {
       return true;
     },
 
+    requestReveal(id, now) {
+      if (!players.has(id)) return 'no-seat';
+      if (id !== hostId) return 'bad-request';
+      if (round.revealed || round.revealAt !== null) return false;
+      if (![...players.values()].some(p => p.seat !== null && p.card !== null)) return 'bad-request';
+      round.revealAt = now + REVEAL_MS;
+      return true;
+    },
+
+    /** Called by the transport's timer; a cancelled countdown cannot reveal a new round. */
+    finishReveal(now) {
+      if (round.revealAt === null || now < round.revealAt) return false;
+      round.revealAt = null;
+      const voter = [...players.values()].find(p => p.seat !== null && p.card !== null);
+      if (voter) this.reveal(voter.id);
+      return true;
+    },
+
     reveal(id) {
       if (!players.get(id)) return 'no-seat';
       if (round.revealed) return false;
       const cards = [...players.values()].filter(p => p.seat !== null && p.card !== null).map(p => p.card);
       if (cards.length === 0) return 'bad-request';
       round.revealed = true;
-      round.summary = summarize(settings.deck, cards);
+      round.revealAt = null;
+      round.summary = {
+        ...summarize(settings.deck, cards),
+        celebrate: allAgree([...players.values()]),
+        discussion: discussionPair(settings.deck, [...players.values()]),
+      };
       return true;
+    },
+
+    canThrow(id, target) {
+      const from = players.get(id);
+      const to = players.get(target);
+      return !!(from && to && id !== target && from.connected && to.connected && from.seat !== null
+        && to.seat !== null && to.card === null && !round.revealed && round.revealAt === null);
     },
 
     reset(id, story) {
       if (!players.get(id)) return 'no-seat';
+      // A countdown is the host's: only they call it off.
+      if (round.revealAt !== null && id !== hostId) return 'bad-request';
       clearVotes();
       round.number++;
       if (story !== undefined) round.story = cleanStory(story);

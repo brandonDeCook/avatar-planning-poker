@@ -36,6 +36,9 @@ export const HOLD_SELF = [
   { bone: 'hand_r', dir: v(0, 0.6, 0.8), twist: GRIP },
 ];
 
+/** Seconds into `throw` when the ball leaves the hand. */
+export const THROW_RELEASE = 0.36;
+
 /** Gestures: length in seconds and the layers at time t. `lay` is the card going down on the table. */
 export const GESTURES = {
   lay: {
@@ -65,6 +68,21 @@ export const GESTURES = {
       { bone: 'hand_r', dir: v(-0.1 + Math.sin(t * 11 - 0.6) * 0.55, 1, 0.2) },
       { bone: 'Head', axis: Z, angle: 0.12 },
     ],
+  },
+  /** Tossing a paper ball: the arm back and up, then over and forward; it leaves the hand at THROW_RELEASE. */
+  throw: {
+    seconds: 1,
+    layers: (t) => {
+      const k = Math.min(1, Math.max(0, (t - 0.25) / 0.15));
+      const swing = k * k * (3 - 2 * k);
+      const arc = (back, ahead) => v(...back.map((b, i) => b + (ahead[i] - b) * swing));
+      return [
+        { bone: 'upperarm_r', dir: arc([-0.7, 0.55, -0.35], [-0.35, 0.35, 0.87]) },
+        { bone: 'lowerarm_r', dir: arc([-0.2, 0.95, -0.2], [-0.1, 0.3, 0.95]) },
+        { bone: 'hand_r', dir: arc([-0.1, 0.9, -0.3], [0, 0.1, 1]) },
+        { bone: 'spine_03', axis: Y, angle: 0.25 - swing * 0.45 },
+      ];
+    },
   },
   'thumbs-up': {
     seconds: 2.2,

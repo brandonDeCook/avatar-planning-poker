@@ -11,12 +11,41 @@ const loader = new GLTFLoader();
 const textureLoader = new THREE.TextureLoader();
 
 let loading = null;
+/** How far each file has come: file → { loaded, total (0 when the server doesn't say), done }. */
+const files = new Map();
+const listeners = new Set();
+
+/** Hears how far the first load has come (0–1), for the loading screen. */
+export function onLoadProgress(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function report() {
+  const all = [...files.values()];
+  // By bytes once every file has said how big it is; until then, file by file.
+  const sized = all.every(f => f.total > 0);
+  const fraction = sized
+    ? all.reduce((n, f) => n + (f.done ? f.total : f.loaded), 0) / all.reduce((n, f) => n + f.total, 0)
+    : all.reduce((n, f) => n + (f.done ? 1 : f.total ? f.loaded / f.total : 0), 0) / all.length;
+  for (const listener of listeners) listener(Math.min(1, fraction));
+}
 
 /** Every model, loaded once: { manifest, bodies: {male, female}, clips: Map, kits: {props, village, nature} }. */
 export function loadModels() {
   loading ??= (async () => {
     const manifest = await (await fetch(`${BASE}manifest.json`)).json();
-    const gltf = file => loader.loadAsync(`${BASE}${file}`);
+    const gltf = (file) => {
+      files.set(file, { loaded: 0, total: 0, done: false });
+      return loader.loadAsync(`${BASE}${file}`, (e) => {
+        files.set(file, { loaded: e.loaded, total: e.lengthComputable ? e.total : 0, done: false });
+        report();
+      }).then((g) => {
+        files.get(file).done = true;
+        report();
+        return g;
+      });
+    };
     const [male, female, anims, props, village, nature] = await Promise.all([
       gltf(manifest.characters.male.file),
       gltf(manifest.characters.female.file),

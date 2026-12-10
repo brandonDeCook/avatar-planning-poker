@@ -2,7 +2,7 @@
 // (client/src/net/connection.js) can't drift apart. Bump PROTOCOL_VERSION
 // whenever a payload changes shape; the client refuses a server that differs.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export const EVENTS = {
   /** server → client on connect: `{ protocol }` */
@@ -19,7 +19,7 @@ export const EVENTS = {
   LEAVE: 'room:leave',
   /** client → server: `{ name?, avatar?, spectator? }`, change yourself mid-session */
   PROFILE: 'room:profile',
-  /** server → client: the room as you see it (room.js `view`): your token comes in `you.token` */
+  /** server → client: room view plus serverNow (ms); round.revealAt is null or the countdown deadline. */
   STATE: 'room:state',
   /** server → client: `{ reason: 'no-room' | 'full' | 'bad-request' | 'no-seat' }` */
   ERROR: 'room:error',
@@ -39,6 +39,8 @@ export const EVENTS = {
   // Reactions: passed straight on to everyone in the room, never stored.
   /** client → server: `{ emote }` (EMOTES); server → client: `{ from, emote }` */
   EMOTE: 'fx:emote',
+  /** client → server: `{ target }`; server → room: `{ from, target }`. Cosmetic only. */
+  PAPER: 'fx:paper',
 };
 
 /** A dropped player keeps their seat this long (s). */

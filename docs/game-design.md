@@ -41,7 +41,8 @@ down, then turning them over together. You see it through your own eyes.
   call: "facing inwards", like holding a phone; the fingers left as they
   are, the card simply placed in the hand). The card goes **only where the
   hand is**: it lies along the palm toward the fingers, leaning like "/"
-  (`HELD_ROLL`), never turned to the camera, so looking round doesn't
+  (`HELD_ROLL`), with its centre lifted 0.045 units toward the fingers
+  (`HELD_LIFT`) to clear the wrist, never turned to the camera, so looking round doesn't
   move yours. Every held card is the **same real-card size**, yours and
   everyone else's (`HELD_SCALE`).
   You see your own right hand holding yours in the lower right of your
@@ -62,6 +63,17 @@ down, then turning them over together. You see it through your own eyes.
   antialiasing, pixel ratio up to 1.5, a 1024 shadow map. Only things near
   the table cast shadows, everywhere.
 
+## Getting in
+
+- A **loading screen** (index.html, filled by game.js from the model
+  downloads' progress) shows until the 3D models are in.
+- Then one step at a time (the user's call, 2026-12-10): **join a table**
+  (by code, or to watch) or **host a new one** (deck and location); then
+  **your character** (name and look, remembered in this browser for next
+  time); then **Take a seat** loads you in. If the server turns you away (no
+  such room, full), you're back at the first step with why. A `?room=` link
+  fills the code in.
+
 ## A room
 
 - Anyone creates a room and gets a 5-character code (no 0/O/1/I/L) and an
@@ -78,12 +90,21 @@ down, then turning them over together. You see it through your own eyes.
 
 ## A round
 
-1. Anyone can name the story (up to 120 characters).
+1. Anyone can name the story (up to 120 characters). It's a **sheet of paper
+   in the middle of the table** (the user's call, 2026-12-10;
+   client/src/render/storyPaper.js), turned to read from your chair; tap it
+   to pick it up and read it (and write on it), tap anywhere off it to put
+   it down (or Enter, or Escape). A new story makes it glow for a moment.
 2. Each seated player picks a card. Others see **that** you voted (a face-down
    card in front of you, ✔ in the list), never **what**, until the reveal. You
-   can change or take back your card until then.
-3. **Anyone** can reveal once at least one card is down. The cards turn over
-   one after another round the table. Votes are locked.
+   can change or take back your card until the countdown begins.
+3. **Only the host** reveals (the user's call, 2026-12-10), once at least one
+   card is down; everyone else sees "… · Ada reveals". The cards turn over
+   one after another round the table after a **3-second countdown**. Votes
+   lock as soon as the countdown starts, and other players' values and the
+   result stay private until the server's deadline. **Cancel reveal** (the
+   host's too) clears the votes and starts a new round; changing the deck
+   cancels it too.
 4. The result: how many of each card, the average and median of the numeric
    cards, the spread, and the card nearest the average (ties go up: between 3
    and 5 suggests 5). Everyone on the same card is **consensus** (M4
@@ -108,6 +129,35 @@ Anyone can send an emote (👋 👍 🤔 😂 🤦 🎉): a bubble over their he
 and their avatar acts it out. Emotes are passed on, never stored, and
 rate-limited (2 a second).
 
+- Agreement produces a 4-second confetti burst (up from the middle of the
+  table, fluttering down over it, in view from every seat) when at least two connected,
+  seated players have all voted for the same estimate (not `?` or coffee).
+  Returning to an already revealed round does not replay the celebration.
+- A gap of **3 or more deck positions** highlights one low and one high
+  voter in gold, with a **Talk it through** prompt. This includes T-shirt
+  sizes; special cards, spectators and disconnected players are excluded.
+  Seat order breaks ties. Highlights clear on the next round.
+- **Paper ball** opens a target picker for another connected, seated player
+  still thinking. A seated player can toss one every **2 seconds**, before
+  the countdown only. The thrower winds up and throws (the `throw`
+  gesture); the crumpled ball (12 cm) arcs across in 1.2 s, bounces off the
+  target's chest, drops onto the table in front of them and lies there a
+  moment. It never changes votes or scores. A brief text notice also identifies the throw.
+- Card draws, countdown, reveal, agreement, paper balls and emotes use the
+  supplied sound assets. **Mute / Unmute** stops sound immediately and is
+  remembered in this browser. Audio starts only after user interaction.
+- **Background sound** for each location (the user's picks, 2026-12-10;
+  generated music tried first and dropped): the tavern's chatter
+  (tavern_ambience.mp3) and a forest at night outdoors (TomMusic's "Forest
+  Night"), a minute of each looping without a seam (`seamless` in audio.js).
+  Low: about -36 dB, 12 dB under a card being played (the user: 10 % louder
+  than the music was; `AMBIENCE` gains). It fades in when you sit down,
+  crossfades when the host changes the location, stops at the title, and
+  Mute silences it.
+- Confetti uses one instanced draw call (120 pieces, 60 in lite mode), and
+  paper balls are capped at 12 visible objects. These new effects respect
+  the system's reduced-motion preference; broader motion polish is M5.
+
 ## Avatars
 
 Body (man or woman), skin tone (6), hairstyle (bald, buzzed, pixie, parted,
@@ -120,5 +170,10 @@ neck (scarf, gorget) in the gear's colour. **Outfit** dresses you in one
 style head to toe at a tap. A hood hides the hair, a helmet the beard too.
 Avatars saved before the kit keep their outfit, colour and hood. Shown on a
 turntable on the title screen as you pick; saved in the browser and sent on
-joining. **Look** in the room's menu opens the same picker (and
-your name) over the table; Done sends it to everyone.
+joining. There's no changing it in the room (the user's call, 2026-12-10:
+the Look button went): leave and come back in to change it.
+
+The character editor groups controls into Appearance, Clothes and Accessories
+tabs beside a persistent preview, on its own step after joining or hosting;
+on small screens Back and Take a seat stay pinned to the bottom. Colour choices have a selected marker, and tabs support arrow
+keys, Home and End.

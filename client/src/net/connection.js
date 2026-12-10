@@ -20,7 +20,7 @@ function storage() {
   }
 }
 
-export function createConnection(url, { onState, onError, onEmote, onStatus }) {
+export function createConnection(url, { onState, onError, onEmote, onPaper, onStatus }) {
   const socket = io(url, { transports: ['websocket'] });
   let token = storage()?.getItem(TOKEN_KEY) ?? null;
   let rejoining = false;
@@ -61,6 +61,7 @@ export function createConnection(url, { onState, onError, onEmote, onStatus }) {
     onError(reason);
   });
   socket.on(EVENTS.EMOTE, ({ from, emote }) => onEmote(from, emote));
+  socket.on(EVENTS.PAPER, ({ from, target }) => onPaper?.(from, target));
 
   function forget() {
     token = null;
@@ -82,5 +83,6 @@ export function createConnection(url, { onState, onError, onEmote, onStatus }) {
     story: story => send(EVENTS.STORY, { story }),
     settings: p => send(EVENTS.SETTINGS, p),
     emote: emote => send(EVENTS.EMOTE, { emote }),
+    paper: target => send(EVENTS.PAPER, { target }),
   };
 }

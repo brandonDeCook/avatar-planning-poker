@@ -131,3 +131,76 @@ test('stories are cleaned and capped', () => {
   assert.ok(r.round.story.startsWith('a b'));
   assert.equal(r.round.story.length, 120);
 });
+
+test('countdown locks votes and keeps cards private until its deadline', () => {
+  const r = room(2);
+  r.vote('p0', '3');
+  r.vote('p1', '13');
+  assert.equal(r.requestReveal('p0', 1000), true);
+  assert.equal(r.round.revealAt, 4000);
+  assert.equal(r.requestReveal('p0', 2000), false);
+  assert.equal(r.requestReveal('p1', 2000), 'bad-request');
+  assert.equal(r.vote('p1', '5'), 'bad-request');
+  assert.equal(r.profile('p1', { spectator: true }), 'bad-request');
+  assert.equal(r.view('p0').players[1].card, null);
+  assert.equal(r.round.summary, null);
+  assert.equal(r.finishReveal(3999), false);
+  assert.equal(r.finishReveal(4000), true);
+  assert.equal(r.view('p0').players[1].card, '13');
+  assert.deepEqual(r.round.summary.discussion, { low: 'p0', high: 'p1' });
+  assert.equal(r.finishReveal(5000), false);
+});
+
+test('reset and deck changes cancel pending reveals; leaving cannot produce an empty result', () => {
+  for (const cancel of [r => r.reset('p0'), r => r.configure('p0', { deck: 'tshirt' })]) {
+    const r = room(2);
+    r.vote('p0', '5');
+    r.requestReveal('p0', 0);
+    cancel(r);
+    assert.equal(r.round.revealAt, null);
+    assert.equal(r.finishReveal(3000), false);
+    assert.equal(r.round.revealed, false);
+  }
+  const r = room(2);
+  assert.equal(r.requestReveal('p0', 0), 'bad-request');
+  assert.equal(r.requestReveal('outsider', 0), 'no-seat');
+  r.vote('p0', '5');
+  r.requestReveal('p0', 0);
+  r.leave('p0');
+  assert.equal(r.finishReveal(3000), true);
+  assert.equal(r.round.revealAt, null);
+  assert.equal(r.round.revealed, false);
+  assert.equal(r.round.summary, null);
+});
+
+test('only the host reveals or calls a countdown off', () => {
+  const r = room(2);
+  r.vote('p1', '5');
+  assert.equal(r.requestReveal('p1', 0), 'bad-request');
+  assert.equal(r.round.revealAt, null);
+  assert.equal(r.requestReveal('p0', 0), true);
+  assert.equal(r.reset('p1'), 'bad-request');
+  assert.notEqual(r.round.revealAt, null);
+  assert.equal(r.reset('p0'), true);
+  assert.equal(r.round.revealAt, null);
+  // The host leaving passes it on, reveal and all.
+  r.vote('p1', '5');
+  r.leave('p0');
+  assert.equal(r.requestReveal('p1', 0), true);
+});
+
+test('paper balls only target another connected seated player still thinking', () => {
+  const r = room(3);
+  r.join({ id: 'watcher', token: 'tw', name: 'Watcher', spectator: true });
+  assert.equal(r.canThrow('p0', 'p1'), true);
+  for (const [from, to] of [['p0', 'p0'], ['p0', 'missing'], ['watcher', 'p1'], ['p0', 'watcher']]) {
+    assert.equal(r.canThrow(from, to), false);
+  }
+  r.vote('p1', '5');
+  assert.equal(r.canThrow('p0', 'p1'), false);
+  r.drop('p2', 0);
+  assert.equal(r.canThrow('p0', 'p2'), false);
+  r.rejoin('p2');
+  r.requestReveal('p0', 0);
+  assert.equal(r.canThrow('p0', 'p2'), false);
+});

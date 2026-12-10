@@ -1,10 +1,12 @@
 import { createConnection, serverUrl } from './net/connection.js';
+import { loadModels, onLoadProgress } from './render/models.js';
 import { createTableView } from './render/tableView.js';
 import { ERRORS } from './ui/format.js';
 import { createHud } from './ui/hud.js';
 import { createLookPicker } from './ui/lookPicker.js';
 import { loadProfile, saveProfile } from './ui/profile.js';
 import { createTitle } from './ui/title.js';
+import { createAudio } from './audio.js';
 
 // The game (main.js starts it). Wires the screens together: the title (name, look, create/join), then the 3D
 // table with the HUD over it once the server seats you. Dev params:
@@ -14,12 +16,14 @@ import { createTitle } from './ui/title.js';
 
 const params = new URLSearchParams(window.location.search);
 const profile = loadProfile();
-// One avatar picker (one preview renderer) for the title and the room's Look panel.
+const audio = createAudio();
+// The avatar picker (one preview renderer), on the title's second step.
 const picker = createLookPicker();
-const view = createTableView(document.getElementById('world'), { lite: params.has('lite') || (!params.has('full') && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900) });
+const view = createTableView(document.getElementById('world'), { onStory: () => hud.openStory(), lite: params.has('lite') || (!params.has('full') && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900) });
 const status = document.getElementById('status');
 
 let inRoom = false;
+let previousState = null;
 
 function setRoomInUrl(code) {
   const url = new URL(window.location.href);
@@ -31,6 +35,15 @@ function setRoomInUrl(code) {
 const conn = createConnection(serverUrl(window.location.href), {
   onState(state) {
     if (!state.you) return;
+    if (inRoom && previousState?.code === state.code && previousState.round.number === state.round.number) {
+      if (state.round.revealed && !previousState.round.revealed) {
+        audio.play(state.round.summary?.celebrate ? 'consensus' : 'reveal');
+      } else if (!state.round.revealed && state.players.some(p => {
+        const before = previousState.players.find(old => old.id === p.id);
+        return before && (before.voted !== p.voted || before.card !== p.card);
+      })) audio.play('card');
+    }
+    previousState = state;
     if (!inRoom) {
       inRoom = true;
       title.hide();
@@ -39,6 +52,7 @@ const conn = createConnection(serverUrl(window.location.href), {
     }
     hud.setState(state);
     view.setState(state);
+    audio.setScene(state.scene);
   },
   onError(reason) {
     if (inRoom) {
@@ -47,7 +61,17 @@ const conn = createConnection(serverUrl(window.location.href), {
     }
     title.show(ERRORS[reason] ?? `Error: ${reason}`);
   },
-  onEmote: (from, emote) => view.emote(from, emote),
+  onEmote(from, emote) {
+    if (!inRoom) return;
+    view.emote(from, emote);
+    audio.play(emote);
+  },
+  onPaper(from, target) {
+    if (!inRoom) return;
+    view.paper(from, target);
+    hud.paper(from, target);
+    audio.play('paper');
+  },
   onStatus(s) {
     status.hidden = s !== 'offline';
     status.textContent = ERRORS.offline;
@@ -65,21 +89,18 @@ const title = createTitle(document.getElementById('title'), {
 });
 
 const hud = createHud(document.getElementById('hud'), {
+  audio,
   actions: conn,
-  picker,
-  profile,
   debug: params.has('debug'),
-  onProfile({ name, avatar }) {
-    profile.name = name;
-    profile.avatar = avatar;
-    saveProfile(profile);
-  },
   onView(thirdPerson) {
     view.setThirdPerson(thirdPerson);
   },
   onLeave() {
     conn.leave();
+    audio.stop();
+    audio.setScene(null);
     inRoom = false;
+    previousState = null;
     hud.hide();
     setRoomInUrl(null);
     title.setCode('');
@@ -89,4 +110,27 @@ const hud = createHud(document.getElementById('hud'), {
 });
 hud.hide();
 
-if (import.meta.env.DEV) window.poker = { view, conn };
+// The loading screen (index.html) until the models are in; the title waits underneath.
+const loading = document.getElementById('loading');
+const stopProgress = onLoadProgress((f) => {
+  const percent = Math.round(f * 100);
+  loading.querySelector('.loadingBar span').style.width = `${percent}%`;
+  loading.querySelector('.loadingBar').setAttribute('aria-valuenow', String(percent));
+  loading.querySelector('.loadingText').textContent = `Loading ${percent} %`;
+});
+loadModels()
+  .then(() => document.fonts?.ready)
+  .then(() => {
+    stopProgress();
+    loading.classList.add('done');
+    setTimeout(() => loading.remove(), 600);
+  })
+  .catch(() => {
+    loading.querySelector('.loadingText').replaceWith(Object.assign(document.createElement('div'), {
+      className: 'loadingError',
+      innerHTML: '<p>Couldn’t load the table. Check your connection.</p><button type="button">Try again</button>',
+    }));
+    loading.querySelector('.loadingError button').onclick = () => window.location.reload();
+  });
+
+if (import.meta.env.DEV) window.poker = { view, conn, audio };

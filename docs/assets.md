@@ -1,6 +1,6 @@
 # Assets
 
-Everything here is **CC0** (public domain): free for commercial use, no credit
+The Quaternius models here are **CC0** (public domain): free for commercial use, no credit
 required. All of it comes from itch.io (checked 2026-12-10). Every pack has a
 free tier; the paid tiers add variety, and the importer (M1) takes whatever
 tier is downloaded without code changes.
@@ -8,6 +8,26 @@ tier is downloaded without code changes.
 Raw downloads go in `art/raw/<pack>/` (git-ignored). `npm run import-assets`
 (M1) turns them into the trimmed `.glb` files the game loads from
 `client/public/models/`, which are committed.
+
+## M4 sounds (2026-12-10)
+
+The user supplied `Downloads/planning_poker_assets/400 Sounds Pack (1).zip`.
+`client/scripts/import-sounds.ps1` selects 12 WAVs into `client/public/sounds/`
+(under 2 MB total); pass `-Archive` to import from another location. The script
+records every source filename. Card draws have three variations; reveal uses
+a card fan, paper balls use paper scrunch, countdown uses a UI click, and
+emotes/agreement use pops and harpsichord cues. `client/src/audio.js` maps them.
+The source archive has no license/readme bundled; these audio assets are
+user-provided and are not covered by the models' CC0 statement above.
+The other sound archives have not been imported, apart from the backgrounds
+below.
+
+Backgrounds (the user's picks, 2026-12-10), by `client/scripts/import-ambience.ps1`
+(needs ffmpeg): `ambience-outside.mp3` is "Forest Night.wav" from
+`Free Fantasy SFX Pack By TomMusic (1).zip` (WAV Files/BGS Loops), 60 s;
+`ambience-tavern.mp3` is 62 s from 0:30 of the user's `tavern_ambience.mp3`.
+Both 128 kbps stereo, about 1 MB each. The TomMusic pack's ReadMe has no
+license terms; both are user-supplied.
 
 ## Avatars: Quaternius Universal (user's pick, 2026-12-10)
 

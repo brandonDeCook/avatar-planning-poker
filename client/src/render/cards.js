@@ -20,6 +20,8 @@ const LAY_SECONDS = 0.45;
 const OWN_LAY_SECONDS = 0.8;
 /** How big a card is in the hand: a real playing card's size, everyone's the same (the user's call). */
 const HELD_SCALE = 0.26;
+/** Lift the card's centre toward the fingers so its lower edge clears the wrist. */
+const HELD_LIFT = 0.045;
 /** Turned in the hand (radians, about its face) from lying along the fingers: leaning like "/" to its holder. */
 const HELD_ROLL = -0.8;
 
@@ -100,7 +102,7 @@ export function placeCard(card, { dt, camera, hand, knuckles, eye, own, flat = o
   _y.addScaledVector(_z, -_y.dot(_z)).normalize();
   _x.crossVectors(_y, _z);
   _held.quat.setFromRotationMatrix(_basis.makeBasis(_x, _y, _z)).multiply(_q.setFromAxisAngle(_z.set(0, 0, 1), HELD_ROLL));
-  _held.pos.copy(hand).addScaledVector(_v.subVectors(eye, hand).normalize(), 0.04);
+  _held.pos.copy(hand).addScaledVector(_y, HELD_LIFT).addScaledVector(_v.subVectors(eye, hand).normalize(), 0.04);
   const heldScale = HELD_SCALE;
 
   // On the table: face up, bottom edge to its owner; then standing, turned to you (not your own).

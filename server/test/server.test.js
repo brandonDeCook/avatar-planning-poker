@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { io as connect } from 'socket.io-client';
 import { EVENTS, PROTOCOL_VERSION } from '../../shared/protocol.js';
-import { createPokerServer } from '../app.js';
+import { createPokerServer, rateLimiter } from '../app.js';
 
 // Real sockets against the server on a free port.
 
@@ -76,7 +76,15 @@ test('two players vote and reveal; nobody sees a card early', async () => {
   await next(a, EVENTS.STATE);
   await next(b, EVENTS.STATE);
 
+  // Only the host reveals: Bob's is refused.
   b.emit(EVENTS.REVEAL, {});
+  assert.equal((await next(b, EVENTS.ERROR)).reason, 'bad-request');
+  a.emit(EVENTS.REVEAL, {});
+  const counting = await next(a, EVENTS.STATE);
+  assert.equal(counting.round.revealed, false);
+  assert.equal(counting.round.revealAt - counting.serverNow <= 3000, true);
+  assert.equal(counting.players.find(p => p.name === 'Bob').card, null);
+  assert.equal(counting.round.summary, null);
   const revealed = await next(a, EVENTS.STATE);
   assert.equal(revealed.round.revealed, true);
   assert.equal(revealed.round.summary.nearest, '8');
@@ -130,4 +138,60 @@ test('emotes go to the whole room; unknown ones are dropped', async () => {
   a.emit(EVENTS.EMOTE, { emote: 'wave' });
   assert.deepEqual(await next(b, EVENTS.EMOTE), { from: you.id, emote: 'wave' });
   await s.stop();
+});
+
+test('paper balls are room-scoped, rate-limited, and cannot forge the sender', { timeout: 5000 }, async (t) => {
+  const s = await start();
+  t.after(s.stop);
+  const a = await s.client();
+  const b = await s.client();
+  const outsider = await s.client();
+  a.emit(EVENTS.CREATE, { name: 'Ada' });
+  const created = await next(a, EVENTS.STATE);
+  b.emit(EVENTS.JOIN, { code: created.code, name: 'Bob' });
+  const joined = await next(b, EVENTS.STATE);
+  await next(a, EVENTS.STATE);
+  outsider.emit(EVENTS.CREATE, { name: 'Other room' });
+  const other = await next(outsider, EVENTS.STATE);
+  outsider.emit(EVENTS.PAPER, { target: joined.you.id });
+  const before = joined.round;
+  a.emit(EVENTS.PAPER, { target: joined.you.id, from: other.you.id });
+  a.emit(EVENTS.PAPER, { target: joined.you.id });
+  assert.deepEqual(await next(b, EVENTS.PAPER), { from: created.you.id, target: joined.you.id });
+  // A later message on the same socket is a barrier: both throws have been handled.
+  a.emit(EVENTS.STORY, { story: 'Barrier' });
+  const after = await next(b, EVENTS.STATE);
+  assert.deepEqual(after.round, { ...before, story: 'Barrier' });
+  assert.equal(b.inbox.get(EVENTS.PAPER)?.length ?? 0, 0);
+  assert.equal(outsider.inbox.get(EVENTS.PAPER)?.length ?? 0, 0);
+  const limiter = rateLimiter();
+  assert.equal(limiter.allow(EVENTS.PAPER, 0), true);
+  assert.equal(limiter.allow(EVENTS.PAPER, 1999), false);
+  assert.equal(limiter.allow(EVENTS.PAPER, 2000), true);
+});
+
+test('reset cancels the scheduled reveal and a reconnect receives the remaining countdown', { timeout: 7000 }, async (t) => {
+  const s = await start();
+  t.after(s.stop);
+  const a = await s.client();
+  a.emit(EVENTS.CREATE, { name: 'Ada' });
+  const created = await next(a, EVENTS.STATE);
+  a.emit(EVENTS.VOTE, { card: '5' });
+  await next(a, EVENTS.STATE);
+  a.emit(EVENTS.REVEAL, {});
+  const counting = await next(a, EVENTS.STATE);
+  const b = await s.client();
+  b.emit(EVENTS.REJOIN, { token: created.you.token });
+  const back = await next(b, EVENTS.STATE);
+  assert.equal(back.round.revealAt, counting.round.revealAt);
+  assert.equal(back.round.revealed, false);
+  b.emit(EVENTS.RESET, {});
+  const reset = await next(b, EVENTS.STATE);
+  assert.equal(reset.round.revealAt, null);
+  await new Promise(resolve => setTimeout(resolve, 3100));
+  b.emit(EVENTS.STORY, { story: 'Still collecting' });
+  const after = await next(b, EVENTS.STATE);
+  assert.equal(after.round.revealed, false);
+  assert.equal(after.round.number, 2);
+  assert.equal(after.round.story, 'Still collecting');
 });
