@@ -1,33 +1,40 @@
 import * as THREE from 'three';
 import { MAX_SEATS } from '../../../shared/constants.js';
 import { CLIPS, createAvatar } from './avatarModel.js';
-import { CARD_SIZE, cardBack, cardFace } from './cardFace.js';
+import { cardFace } from './cardFace.js';
+import { createCard, placeCard, setFace } from './cards.js';
 import { textSprite } from './labels.js';
 import { loadModels } from './models.js';
 import { buildScene } from './scenes.js';
 import { TABLE, cardPlace, seatPlace } from './seats.js';
 
 // The 3D room, seen through your own eyes (the user's call, 2026-12-10):
-// you sit in your chair, your body below you, everyone else round the table
-// with their cards in front of them, face down once they've voted. At the
-// reveal the cards turn over one after another round the table, then stand
-// up and turn to face you so you can read them from across the room. Drag to
-// look round, scroll to zoom, double-click to look back at the table.
-// Watchers stand in a back corner.
+// you sit in your chair, your body below you, everyone else round the table.
+// Voting puts a card in your hand, its back to the others; at the reveal
+// everyone lays theirs face up on the table, one after another round it
+// (cards.js). Heads turn to whoever just did something, and wander when
+// nothing's happening. Drag to look round, scroll to zoom, double-click to
+// look back at the table. Watchers stand in a back corner. Third person
+// (the user's call, 2026-12-10, to see yourself as others do) puts the
+// camera up behind your chair, your whole avatar in view.
 //
 // `createTableView(container)` → { setState(state), emote(fromId, emote), dispose() }
 
 export const EMOJI = { wave: '👋', 'thumbs-up': '👍', think: '🤔', laugh: '😂', facepalm: '🤦', cheer: '🎉' };
 
-/** Seconds between one card turning over and the next. */
-const FLIP_STAGGER = 0.09;
-const FLIP_SPEED = 9;
+/** Seconds between one player laying their card and the next. */
+const LAY_STAGGER = 0.16;
+/** The reach starts this long before the card leaves the hand (yours a little longer, to see it). */
+const REACH_LEAD = 0.3;
+const OWN_REACH_LEAD = 0.45;
 const EMOTE_SECONDS = 2.6;
-/** A revealed card stands this far up from flat (radians) and grows this much, to read from across the table. */
-const STAND_ANGLE = 1.25;
-const STAND_SCALE = 1.5;
-/** Your eyes, seated, in your seat's space (avatarModel's seated head, a little forward). */
-const EYE = { y: 1.3, forward: 0.02 };
+/** Seconds everyone looks at whoever just acted; then they glance about every few seconds. */
+const FOCUS_SECONDS = 2.5;
+const GLANCE_SECONDS = [2.5, 7];
+/** Third person: the camera this far behind your seat and this high, looking at a spot this far in front of it (and this high), so you sit mid-screen above the hand of cards. */
+const BEHIND = { back: 2.2, y: 2.1, ahead: 1.0, at: 0.6 };
+/** Your eyes, seated, in your seat's space: just in front of avatarModel's seated head (its bone at 1.18 up, 0.15 back). */
+const EYE = { y: 1.28, forward: -0.07 };
 /** Looking round from the chair: how far (radians) either way, and up and down. */
 const LOOK = { yaw: 1.9, up: 0.5, down: 1.0 };
 /** Horizontal field of view (degrees) kept on any screen shape, within the vertical limits. */
@@ -37,7 +44,8 @@ const PORTRAIT_TILT = -0.14;
 
 export function createTableView(container, { lite = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: !lite });
-  renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, lite ? 1.5 : 2));
+  // Phones keep their shadows (the user's call, 2026-12-10), on a smaller map.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
@@ -50,7 +58,7 @@ export function createTableView(container, { lite = false } = {}) {
   const hemi = new THREE.HemisphereLight('#ffffff', '#8a7a66', 1);
   const sun = new THREE.DirectionalLight('#fff4e0', 1.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(lite ? 512 : 2048, lite ? 512 : 2048);
+  sun.shadow.mapSize.set(lite ? 1024 : 2048, lite ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 40 });
   sun.shadow.bias = -0.0005;
   scene.add(hemi, sun, sun.target);
@@ -75,33 +83,16 @@ export function createTableView(container, { lite = false } = {}) {
     hemi.intensity = place.hemi.intensity;
   }
 
-  // Cards: a face (up) and a back (down) on a pivot that turns over, on a
-  // lift that stands the card up, on a yaw that turns it.
-  const cardGeo = new THREE.PlaneGeometry(CARD_SIZE.w, CARD_SIZE.h);
-  function createCard() {
-    const yaw = new THREE.Group();
-    const lift = new THREE.Group();
-    const pivot = new THREE.Group();
-    const face = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ roughness: 0.6 }));
-    face.rotation.x = -Math.PI / 2;
-    face.position.y = 0.002;
-    const back = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ map: cardBack(), roughness: 0.6 }));
-    back.rotation.x = Math.PI / 2;
-    back.position.y = -0.002;
-    face.castShadow = back.castShadow = true;
-    pivot.add(face, back);
-    lift.add(pivot);
-    yaw.add(lift);
-    scene.add(yaw);
-    return { yaw, lift, pivot, face, label: null, flip: Math.PI, target: Math.PI, delay: 0, shown: 0, show: 0, stand: 0, home: 0 };
-  }
-
-  /** id → { avatar, tag, tagText, card, seat, bubbles, talk } */
+  /** id → { avatar, self, card, tag, tagText, seat, facing, bubbles, talk, reach, voted, card label, glance } */
   const people = new Map();
   let meId = null;
   let mySeat;
   let revealed = false;
   let lastState = null;
+  /** Whoever acted last, for a few seconds: everyone looks at them. */
+  let focus = { id: null, until: 0 };
+  let time = 0;
+  let thirdPerson = false;
 
   function tagText(p) {
     return `${p.host ? '👑 ' : ''}${p.name}${p.connected ? '' : ' (away)'}`;
@@ -111,11 +102,18 @@ export function createTableView(container, { lite = false } = {}) {
     const p = seatPlace(s, MAX_SEATS);
     person.avatar.group.position.set(p.x, place?.seat.lift ?? 0, p.z);
     person.avatar.group.rotation.y = p.facing;
+    person.facing = p.facing;
     const c = cardPlace(s, MAX_SEATS);
-    person.card.yaw.position.set(c.x, TABLE.height + 0.01, c.z);
-    // The card's bottom edge toward its owner, so a revealed card reads from their side.
+    person.card.spot.set(c.x, TABLE.height, c.z);
+    // The card's bottom edge toward its owner, so a laid card reads from their side.
     person.card.home = p.facing + Math.PI;
     person.seat = s;
+  }
+
+  function remove(id, person) {
+    scene.remove(person.avatar.group, person.card.root);
+    person.avatar.dispose();
+    people.delete(id);
   }
 
   // First person: the camera sits at your eyes, looking at the table's
@@ -127,13 +125,20 @@ export function createTableView(container, { lite = false } = {}) {
     if (mySeat === null || mySeat === undefined) {
       // Watching: standing in the back corner, looking over the table between the seats.
       eye.set(-(TABLE.rx + 1.4), 1.75, -(TABLE.rz + 1.6));
+    } else if (thirdPerson) {
+      const p = seatPlace(mySeat, MAX_SEATS);
+      eye.set(p.x - Math.sin(p.facing) * BEHIND.back, BEHIND.y, p.z - Math.cos(p.facing) * BEHIND.back);
     } else {
       const p = seatPlace(mySeat, MAX_SEATS);
       eye.set(p.x + Math.sin(p.facing) * EYE.forward, EYE.y, p.z + Math.cos(p.facing) * EYE.forward);
     }
     camera.position.copy(eye);
-    // Straight at the table's centre, a little above the cards.
+    // Straight at the table's centre, a little above the cards (from behind your chair, just in front of you).
     ahead.set(0, TABLE.height + 0.15, 0);
+    if (thirdPerson && mySeat !== null && mySeat !== undefined) {
+      const p = seatPlace(mySeat, MAX_SEATS);
+      ahead.set(p.x + Math.sin(p.facing) * BEHIND.ahead, BEHIND.at, p.z + Math.cos(p.facing) * BEHIND.ahead);
+    }
     camera.lookAt(ahead);
     camera.rotation.order = 'YXZ';
     const base = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
@@ -142,11 +147,7 @@ export function createTableView(container, { lite = false } = {}) {
   }
 
   function rebuildPeople() {
-    for (const person of people.values()) {
-      scene.remove(person.avatar.group, person.card.yaw);
-      person.avatar.dispose();
-    }
-    people.clear();
+    for (const [id, person] of people) remove(id, person);
     if (lastState) setState(lastState);
   }
 
@@ -159,22 +160,34 @@ export function createTableView(container, { lite = false } = {}) {
     const ids = new Set(seated.map(p => p.id));
 
     for (const [id, person] of people) {
-      if (ids.has(id) && person.self === (id === meId)) continue;
-      scene.remove(person.avatar.group, person.card.yaw);
-      person.avatar.dispose();
-      people.delete(id);
+      if (!ids.has(id) || person.self !== (id === meId && !thirdPerson)) remove(id, person);
     }
 
     const turning = state.round.revealed && !revealed;
     revealed = state.round.revealed;
-    // Turned over one after another round the table, from seat 0.
+    // Laid one after another round the table, from seat 0.
     const order = seated.filter(p => p.card !== null).sort((a, b) => a.seat - b.seat).map(p => p.id);
 
     for (const p of seated) {
       let person = people.get(p.id);
-      const self = p.id === meId;
+      const mine = p.id === meId;
+      /** Seen through your own eyes (first person): headless, your hand in view. */
+      const self = mine && !thirdPerson;
       if (!person) {
-        person = { avatar: createAvatar(models, p.avatar, { self }), self, card: createCard(), tag: null, tagText: '', seat: null, bubbles: [], talk: 0 };
+        person = {
+          avatar: createAvatar(models, p.avatar, { self }),
+          self,
+          card: createCard(scene),
+          tag: null,
+          tagText: '',
+          seat: null,
+          facing: 0,
+          bubbles: [],
+          talk: 0,
+          reach: -1,
+          voted: p.voted,
+          glance: { id: null, until: 0 },
+        };
         scene.add(person.avatar.group);
         people.set(p.id, person);
       } else {
@@ -183,7 +196,7 @@ export function createTableView(container, { lite = false } = {}) {
       if (person.seat !== p.seat) seat(person, p.seat);
 
       // Name tags over everyone else (yours would sit in your eyes).
-      const text = self ? '' : tagText(p);
+      const text = mine ? '' : tagText(p);
       if (text !== person.tagText) {
         if (person.tag) {
           person.avatar.group.remove(person.tag);
@@ -198,18 +211,26 @@ export function createTableView(container, { lite = false } = {}) {
         person.tagText = text;
       }
 
+      // Someone picking up (or putting back) a card draws the table's eyes.
+      if (p.voted !== person.voted && !revealed) focus = { id: p.id, until: time + FOCUS_SECONDS };
+      person.voted = p.voted;
+
       const card = person.card;
       card.show = p.voted ? 1 : 0;
-      if (p.card && card.label !== p.card && (revealed || self)) {
-        card.face.material.map = cardFace(p.card);
-        card.face.material.needsUpdate = true;
+      if (p.card && card.label !== p.card && (revealed || mine)) {
+        setFace(card, cardFace(p.card));
         card.label = p.card;
       }
+      // Held until the reveal; then reach out and lay it down, in turn (the hold lets go as it leaves the hand: see the loop).
       if (revealed && p.card) {
-        card.target = 0;
-        if (turning) card.delay = order.indexOf(p.id) * FLIP_STAGGER;
+        if (turning) {
+          const wait = order.indexOf(p.id) * LAY_STAGGER;
+          card.delay = wait + (self ? OWN_REACH_LEAD : REACH_LEAD);
+          person.reach = wait;
+        }
+        card.layWant = 1;
       } else {
-        card.target = Math.PI;
+        card.layWant = 0;
         card.delay = 0;
       }
     }
@@ -232,9 +253,23 @@ export function createTableView(container, { lite = false } = {}) {
       person.avatar.group.add(bubble);
       person.bubbles.push({ sprite: bubble, age: 0 });
     }
-    // They say something while the bubble's up.
+    // They act it out, and say something while the bubble's up; everyone looks.
+    person.avatar.gesture(name);
     person.talk = EMOTE_SECONDS;
     person.avatar.play(CLIPS.talk);
+    focus = { id: fromId, until: time + FOCUS_SECONDS };
+  }
+
+  /** Who `person` is looking at now: whoever acted last, else someone they glance at now and then (or no one). */
+  function lookTarget(id, person) {
+    if (focus.id && focus.id !== id && time < focus.until && people.has(focus.id)) return people.get(focus.id);
+    if (time >= person.glance.until) {
+      const others = [...people.keys()].filter(o => o !== id);
+      // Now and then straight ahead, at the table.
+      const pick = Math.random() < 0.3 || !others.length ? null : others[Math.floor(Math.random() * others.length)];
+      person.glance = { id: pick, until: time + GLANCE_SECONDS[0] + Math.random() * (GLANCE_SECONDS[1] - GLANCE_SECONDS[0]) };
+    }
+    return person.glance.id ? people.get(person.glance.id) : null;
   }
 
   // Looking round: drag (mouse or finger), scroll to zoom, double-click to recentre.
@@ -294,41 +329,35 @@ export function createTableView(container, { lite = false } = {}) {
   });
 
   const clock = new THREE.Clock();
-  let time = 0;
+  const hand = new THREE.Vector3();
+  const holderEye = new THREE.Vector3();
+  const knuckles = new THREE.Vector3();
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     time += dt;
-    for (const person of people.values()) {
+    for (const [id, person] of people) {
+      if (!person.self) {
+        const target = lookTarget(id, person);
+        const { x, z } = person.avatar.group.position;
+        const yaw = target ? Math.atan2(target.avatar.group.position.x - x, target.avatar.group.position.z - z) - person.facing : 0;
+        person.avatar.lookToward(Math.atan2(Math.sin(yaw), Math.cos(yaw)));
+      }
+      const c = person.card;
+      person.avatar.hold(c.show > 0 && (!c.layWant || c.delay > 0));
+      if (person.reach >= 0) {
+        person.reach -= dt;
+        if (person.reach < 0) person.avatar.gesture(person.self ? 'lay-self' : 'lay');
+      }
       person.avatar.tick(dt);
       if (person.talk > 0) {
         person.talk -= dt;
         if (person.talk <= 0) person.avatar.play(CLIPS.sit);
       }
-      const c = person.card;
-      // Appear / disappear: drop onto the table.
-      c.shown += (c.show - c.shown) * Math.min(1, dt * 12);
-      c.yaw.visible = c.shown > 0.02;
-      if (c.delay > 0) {
-        c.delay -= dt;
-      } else {
-        c.flip += (c.target - c.flip) * Math.min(1, dt * FLIP_SPEED);
-      }
-      c.pivot.rotation.z = c.flip;
-      // Lifted mid-turn so it doesn't cut through the table.
-      c.pivot.position.y = Math.sin(c.flip) * CARD_SIZE.w * 0.6;
-      // Once face up, stand up and turn to you (your own stays put: it's right in front of you).
-      const standing = c.target === 0 && c.flip < 0.2 && !person.self ? 1 : 0;
-      c.stand += (standing - c.stand) * Math.min(1, dt * 6);
-      const toYou = Math.atan2(camera.position.x - c.yaw.position.x, camera.position.z - c.yaw.position.z);
-      let turn = toYou - c.home;
-      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-      c.yaw.rotation.y = c.home + turn * c.stand;
-      c.lift.rotation.x = STAND_ANGLE * c.stand;
-      // Grown with distance: across the table it needs to be bigger to read; beside you it doesn't.
-      const far = THREE.MathUtils.clamp((camera.position.distanceTo(c.yaw.position) - 1.2) / 2.5, 0, 1);
-      const grow = 1 + (STAND_SCALE - 1) * far * c.stand;
-      c.yaw.scale.setScalar(c.shown * grow);
-      c.lift.position.y = Math.sin(STAND_ANGLE * c.stand) * CARD_SIZE.h * 0.5;
+      // After the bones move, so the card is in the hand where it is this frame.
+      person.avatar.handPosition(hand);
+      person.avatar.knucklePosition(knuckles);
+      person.avatar.eyePosition(holderEye);
+      placeCard(person.card, { dt, camera, hand, knuckles, eye: holderEye, own: person.self, flat: id === meId });
 
       for (const b of person.bubbles) {
         b.age += dt;
@@ -350,6 +379,16 @@ export function createTableView(container, { lite = false } = {}) {
     emote,
     scene,
     camera,
+    renderer,
+    /** First person (false) or from behind your chair (true). */
+    setThirdPerson(on) {
+      thirdPerson = on;
+      view.yaw = view.pitch = 0;
+      rebuildPeople();
+      aimCamera();
+    },
+    /** Dev: everyone at the table, by id. */
+    people,
     /** Dev: swap every avatar (after a model change). */
     rebuildPeople,
     dispose() {

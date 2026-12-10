@@ -135,9 +135,24 @@ function materialName(name) {
   if (/Superhero|Regular_(Male|Female)/i.test(name)) return 'skin';
   if (/Hair/i.test(name)) return 'hair';
   if (/Eye/i.test(name)) return 'eyes';
-  if (/Peasant/i.test(name)) return 'peasant';
-  if (/Ranger/i.test(name)) return 'ranger';
-  return name;
+  const style = /Peasant|Ranger|Knight|Noble|Wizard/i.exec(name);
+  return style ? style[0].toLowerCase() : name;
+}
+
+/** A picture's main colour (its mean) and its accent (the mean of its most saturated tenth), as hex. */
+async function swatchColours(path) {
+  const { data, info } = await sharp(path).resize(96, 96).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const px = [];
+  for (let i = 0; i < info.width * info.height * 3; i += 3) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    px.push({ rgb: [r, g, b], sat: max ? (max - min) / max : 0, bright: max });
+  }
+  const mean = list => list.reduce((s, p) => s.map((v, c) => v + p.rgb[c]), [0, 0, 0]).map(v => v / list.length);
+  const hex = rgb => '#' + rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const vivid = px.filter(p => p.bright > 60).sort((a, b) => b.sat - a.sat).slice(0, Math.ceil(px.length / 10));
+  return [hex(mean(px)), hex(mean(vivid))];
 }
 
 /** The mean colour of a picture's opaque, mid-bright pixels: the tint maths' base (avatarModel.js). */
@@ -298,7 +313,9 @@ async function importOutfitTextures() {
       const file = `textures/${outfit}-${i}.webp`;
       const bytes = await sharp(join(RAW, rel)).resize(TEXTURE_SIZE.character, TEXTURE_SIZE.character).webp({ quality: 82 }).toBuffer();
       writeFileSync(join(OUT, file), bytes);
-      out[outfit].push({ file, bytes: bytes.byteLength });
+      // Its main colour and its accent, for its swatch in the avatar picker.
+      const swatch = await swatchColours(join(RAW, rel));
+      out[outfit].push({ file, swatch, bytes: bytes.byteLength });
     }
   }
   return out;

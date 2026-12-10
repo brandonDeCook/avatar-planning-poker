@@ -80,10 +80,14 @@ input, select {
 .title label { display: grid; gap: 4px; font-weight: 600; }
 .look { display: grid; gap: 8px; background: var(--paper-2); border-radius: 12px; padding: 10px; }
 .field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.field > span { width: 52px; font-weight: 600; }
+.field > span { width: 72px; font-weight: 600; }
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
 .swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; box-shadow: none; border-width: 2px; }
 .swatch.on { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* Outfit pictures are dark with shading: brighten their swatches to tell them apart. */
+.swatch[style*="gradient"] { filter: brightness(1.7) saturate(1.2); }
+.styles { display: flex; gap: 4px; flex-wrap: wrap; }
+.styles .small { padding: 3px 8px; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .box { display: grid; gap: 8px; align-content: start; }
 .box h2 { margin: 0; font-size: 1.3rem; }
@@ -170,7 +174,9 @@ input, select {
 .gallery-label { position: absolute; left: 0; top: 0; font: 11px/1.2 sans-serif; background: rgba(255, 255, 255, 0.8); padding: 1px 4px; border-radius: 4px; white-space: nowrap; }
 
 /* The avatar on its stand, beside the choices */
-.look { grid-template-columns: 170px 1fr; align-items: center; }
+.look { grid-template-columns: 170px 1fr; align-items: start; }
+/* The list of choices is long: keep your avatar in view beside it. */
+.look .preview { position: sticky; top: 0; }
 .preview { height: 240px; border-radius: 10px; background: radial-gradient(circle at 50% 70%, #fff8ea, #e6d8bd); cursor: grab; }
 .preview canvas { width: 100%; height: 100%; display: block; }
 .choices { display: grid; gap: 8px; }
@@ -179,4 +185,13 @@ input, select {
 @media (max-width: 640px) {
   .look { grid-template-columns: 1fr; }
   .preview { height: 200px; }
+}
+
+/* The room's Look panel: the title's picker, over the table */
+.lookEditor { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); padding: 14px 16px; display: grid; gap: 10px; max-height: calc(100% - 90px); overflow-y: auto; z-index: 5; }
+.lookEditor h2 { margin: 0; }
+.lookEditor > label { display: grid; gap: 4px; font-weight: 600; }
+.lookEditor .row { display: flex; gap: 8px; justify-content: flex-end; }
+@media (max-width: 640px) {
+  .lookEditor { top: 96px; }
 }

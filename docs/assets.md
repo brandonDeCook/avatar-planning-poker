@@ -51,6 +51,19 @@ MegaKit. In them:
   sword and spell moves and more; no wave, clap or cheer.
 - Scenes: 94 props, 176 village pieces, 68 nature pieces.
 
+## The full outfit kit (2026-12-10)
+
+The user bought **Modular Character Outfits – Fantasy [Source]**
+(`Downloads/planning_poker_assets/`, unpacked to
+`art/raw/outfits-source/`): five styles (peasant, ranger, knight, noble,
+wizard; the knight with an armoured and a cloth body), male and female,
+each in body, arms, legs and feet, three colour pictures per style, and
+gear: hood, armet, horned helmet, crown, five kinds of shoulder piece, a
+scarf and a gorget. The importer takes every part (asset-list.js `parts()`)
+and every colour; both bodies carry all of them (about 4.4 MB each, 15.8 MB
+for everything). Each colour's main and accent colour go in the manifest
+for the picker's swatches.
+
 ## The importer
 
 `npm run import-assets` (client/) reads `art/raw/` and writes

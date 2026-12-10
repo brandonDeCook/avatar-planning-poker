@@ -20,7 +20,7 @@ next starts.
 - **Check:** two or more browser tabs (`npm run dev` in server/ and client/),
   play a few rounds; `npm test`; `npm run lint`.
 
-## M1 First person, real avatars, the two scenes (built, awaiting sign-off)
+## M1 First person, real avatars, the two scenes (done, pushed)
 
 The user's answer to M0 (2026-12-10): first person; the packs downloaded
 (free tiers); the scenes a tavern and outdoors. The first passes of the old
@@ -40,25 +40,36 @@ needs them.
 - Tests: models.test.js (files, parts, clips, pieces, budget).
 - **Check:** several tabs, both scenes, desktop and phone.
 
-## M2 Avatar builder
+## M2 Avatar builder, held cards (built, awaiting sign-off)
 
-- Change your look mid-session (from the room's menu), with a bigger
-  preview; more choices when the paid packs come in.
-- Avatars look at whoever acted last; the avatar lays its card on the table.
-  The free animation library has no wave or cheer: emotes are posed by hand
-  on the bones (or come from the Pro library).
+- **Look** in the room's menu: the title's picker (ui/lookPicker.js) and
+  your name over the table; Done sends it.
+- The full outfit kit (bought by the user): mix-and-match top, trousers and
+  boots from five styles, each in 3 colours, plus headwear, shoulders and
+  neck gear; an Outfit preset (protocol 3; old saved avatars carry over).
+- The user's call: the avatar holds its card up once it votes, and lays it
+  face up at the reveal, one after another round the table; yours is held
+  in your own visible hand and put down with a slower reach (render/cards.js).
+- Heads turn to whoever acted last, and glance about otherwise.
+- Emotes acted out: the free animation library has no wave or cheer, so
+  they're posed by hand on the bones (render/gestures.js; `?gallery` plays
+  each).
 - **Check:** build a few avatars; they look the same in every client.
 
-## M3 Rooms polish
+## M3 Rooms polish (built with M2, awaiting sign-off)
 
-- A little more life: sparks from the fire, candles flickering on the table,
-  fireflies outdoors.
-- Phone frame rate with 12 avatars; thin the woods if it's slow.
+- Sparks off the hearth and the campfire, flames on the candles, fireflies
+  in the woods (render/effects.js).
+- 12 players: only things near the table cast shadows (600 → about 435 draw
+  calls on desktop); phones draw cheaper on their own (`?full` overrides)
+  and keep their shadows (about 390 calls).
+- The user's calls: outdoors after sunset with candles on the table, thick
+  woods (170 trees, 220 plants, instanced in 8 wedges: about 790k triangles
+  on a phone with 12 players), the tavern 15 % darker.
 - **Check:** the host switches scenes mid-session; phone frame rate.
 
 ## M4 Reactions and feel
 
-- Emotes animate the avatar; card play animation (the avatar lays the card).
 - The reveal: a short countdown, the flip, consensus confetti; a big gap
   between the lowest and highest cards highlights those two players to talk.
 - Throw things at someone who's taking too long (paper balls), purely for fun.

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MAX_SEATS } from '../../../shared/constants.js';
+import { candleFlame, fireflies, sparks } from './effects.js';
 import { piece } from './models.js';
 import { TABLE, seatPlace } from './seats.js';
 
@@ -37,6 +38,61 @@ function put(parent, kit, name, { x = 0, y = 0, z = 0, turn = 0, scale = 1 } = {
   p.position.set(x - centre.x, y - box.min.y, z - centre.z);
   parent.add(p);
   return p;
+}
+
+/**
+ * Many copies of kit pieces placed like put() ({ name, x, z, turn, scale }
+ * each), drawn as one instanced mesh per part of each piece in each of
+ * SECTORS wedges round the table: a dense forest in a few draw calls, and
+ * the wedges behind you aren't drawn at all. Too far out to cast shadows on
+ * the table.
+ */
+function scatter(parent, kit, placements) {
+  const groups = Map.groupBy(placements, p => `${p.name}|${Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) * SECTORS) % SECTORS}`);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+  for (const [key, list] of groups) {
+    const name = key.split('|')[0];
+    const p = piece(kit, name);
+    p.updateMatrixWorld(true);
+    const parts = [];
+    p.traverse(o => o.isMesh && parts.push({ mesh: o, local: o.matrixWorld.clone() }));
+    const meshes = parts.map(({ mesh }) => {
+      const im = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
+      im.receiveShadow = true;
+      return im;
+    });
+    list.forEach(({ x, z, turn = 0, scale = 1 }, i) => {
+      // Where put() would stand it: its bounds' centre on (x, z), its bottom on the ground.
+      p.rotation.y = turn;
+      p.scale.setScalar(scale);
+      p.position.set(0, 0, 0);
+      p.updateMatrixWorld(true);
+      box.setFromObject(p);
+      box.getCenter(centre);
+      m.compose(v.set(x - centre.x, -box.min.y, z - centre.z), q.setFromAxisAngle(UP, turn), _scale.setScalar(scale));
+      parts.forEach(({ local }, k) => meshes[k].setMatrixAt(i, _m.multiplyMatrices(m, local)));
+    });
+    for (const im of meshes) {
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      parent.add(im);
+    }
+  }
+}
+const SECTORS = 8;
+const UP = new THREE.Vector3(0, 1, 0);
+const _scale = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+
+/** A flame on top of candle piece `p` (at its bounds' top), added to `life` to flicker. */
+function light(group, life, p) {
+  box.setFromObject(p);
+  box.getCenter(centre);
+  const f = candleFlame(new THREE.Vector3(centre.x, box.max.y + 0.035, centre.z));
+  group.add(f);
+  life.push(f);
 }
 
 /** Wood planks for the table top, drawn once. */
@@ -99,7 +155,7 @@ function buildTable() {
 }
 
 /** A flickering flame: a few glowing cones and a warm light. */
-function flame(scale = 1) {
+function flame(scale = 1, power = 1) {
   const group = new THREE.Group();
   const cones = [['#ffd36b', 0.16, 0.5], ['#ff8a2a', 0.22, 0.38], ['#ff5a1f', 0.12, 0.3]].map(([color, r, h], i) => {
     const m = new THREE.Mesh(new THREE.ConeGeometry(r * scale, h * scale, 8), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
@@ -107,18 +163,23 @@ function flame(scale = 1) {
     group.add(m);
     return m;
   });
-  const light = new THREE.PointLight('#ff9a3c', 25 * scale, 12 * scale, 1.6);
+  const light = new THREE.PointLight('#ff9a3c', 25 * scale * power, 12 * scale, 1.6);
   light.position.y = 0.5 * scale;
   group.add(light);
   group.userData.tick = (time) => {
     cones.forEach((c, i) => c.scale.set(1, 0.8 + Math.sin(time * (9 + i * 3) + i) * 0.2, 1));
-    light.intensity = 25 * scale * (0.85 + Math.sin(time * 11) * 0.08 + Math.sin(time * 23) * 0.07);
+    light.intensity = 25 * scale * power * (0.85 + Math.sin(time * 11) * 0.08 + Math.sin(time * 23) * 0.07);
   };
   return group;
 }
 
+/** Every light in the tavern at this much (the user's call, 2026-12-10: 15 % darker). */
+const TAVERN_LIGHT = 0.85;
+
 function tavern(group, kits) {
   const { props, village } = kits;
+  /** Effects that move: each has userData.tick. */
+  const life = [];
   const W = 8;
   const D = 6;
   // Floor: dark boards, 2 m tiles.
@@ -150,9 +211,12 @@ function tavern(group, kits) {
   }
 
   // The hearth on the brick wall: a fire in a stone ring with the cauldron over it.
-  const hearth = flame(1.4);
+  const hearth = flame(1.4, TAVERN_LIGHT);
   hearth.position.set(W - 0.9, 0, 0);
   group.add(hearth);
+  const hearthSparks = sparks(hearth.position, { count: 24, radius: 0.3, rise: 1.2 });
+  group.add(hearthSparks);
+  life.push(hearthSparks);
   put(group, props, 'Cauldron', { x: W - 0.9, z: 0, y: 0.35, scale: 0.7 });
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2;
@@ -185,11 +249,11 @@ function tavern(group, kits) {
   put(group, props, 'Table_Large', { x: -4.2, z: D - 1.5 });
   put(group, props, 'Bench', { x: -4.2, z: D - 0.75, scale: 0.95 });
   put(group, props, 'Mug', { x: -4.6, z: D - 1.6, y: 0.81 });
-  put(group, props, 'CandleStick', { x: -3.6, z: D - 1.5, y: 0.81 });
+  light(group, life, put(group, props, 'CandleStick', { x: -3.6, z: D - 1.5, y: 0.81 }));
 
   // On our table, low things only, off the lines between facing seats: you look across the middle.
-  put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height });
-  put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI });
+  light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height }));
+  light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI }));
   put(group, props, 'Coin_Pile', { x: -0.4, z: 0.5, y: TABLE.height });
   put(group, props, 'Mug', { x: 0.45, z: -0.55, y: TABLE.height, turn: 2 });
   put(group, props, 'Book_Stack_1', { x: 1.7, z: -0.55, y: TABLE.height, turn: 0.4 });
@@ -197,30 +261,33 @@ function tavern(group, kits) {
 
   // The chandelier over the table, and its light.
   put(group, props, 'Chandelier', { x: 0, z: 0, y: 3.1 - 1.46 * 0.75, scale: 0.75 });
-  const lights = [];
-  const over = new THREE.PointLight('#ffd2a0', 20, 14, 1.3);
+  const over = new THREE.PointLight('#ffd2a0', 20 * TAVERN_LIGHT, 14, 1.3);
   over.position.set(0, 2.2, 0);
-  const candle = new THREE.PointLight('#ffb35c', 3, 4, 1.5);
+  const candle = new THREE.PointLight('#ffb35c', 3 * TAVERN_LIGHT, 4, 1.5);
   candle.position.set(0, TABLE.height + 0.6, 0);
   group.add(over, candle);
-  lights.push(over, candle);
 
   return {
     sky: '#0c1424',
     fog: null,
-    sun: { color: '#ffe6c8', intensity: 0.8, position: [1.5, 8, 2] },
-    hemi: { sky: '#ffe2c0', ground: '#3a2a1e', intensity: 0.6 },
+    sun: { color: '#ffe6c8', intensity: 0.8 * TAVERN_LIGHT, position: [1.5, 8, 2] },
+    hemi: { sky: '#ffe2c0', ground: '#3a2a1e', intensity: 0.6 * TAVERN_LIGHT },
     seat: { name: 'Chair_1', scale: 1, lift: 0 },
     tick(dt, time) {
       hearth.userData.tick(time);
-      over.intensity = 20 + Math.sin(time * 2.1) * 0.8;
-      candle.intensity = 3 + Math.sin(time * 13) * 0.4 + Math.sin(time * 29) * 0.3;
+      for (const l of life) l.userData.tick(dt, time);
+      over.intensity = (20 + Math.sin(time * 2.1) * 0.8) * TAVERN_LIGHT;
+      candle.intensity = (3 + Math.sin(time * 13) * 0.4 + Math.sin(time * 29) * 0.3) * TAVERN_LIGHT;
     },
   };
 }
 
+/** The woods: how many trees between these distances (metres, stretched 1.2× along the table), and how many plants. */
+const FOREST = { trees: 170, inner: 10.5, outer: 34, undergrowth: 220 };
+
 function outside(group, kits) {
   const { nature, props } = kits;
+  const life = [];
   const rand = random(11);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: '#58773a', roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
@@ -234,23 +301,26 @@ function outside(group, kits) {
   dirt.receiveShadow = true;
   group.add(dirt);
 
-  // Woods all round, thinner nearer the clearing.
+  // Thick woods all round (the user's call, 2026-12-10), a few trees in at the clearing's edge.
   const trees = ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_4', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_3', 'Pine_4', 'Pine_5'];
-  for (let i = 0; i < 46; i++) {
-    const a = (i / 46) * Math.PI * 2 + rand() * 0.12;
-    const r = 13 + rand() * 14 + (i % 3) * 3;
-    put(group, nature, trees[Math.floor(rand() * trees.length)], { x: Math.cos(a) * r * 1.2, z: Math.sin(a) * r, turn: rand() * 6.3, scale: 0.8 + rand() * 0.5 });
+  const forest = [];
+  for (let i = 0; i < FOREST.trees; i++) {
+    const a = rand() * Math.PI * 2;
+    // Square root: as many trees per square metre far out as near.
+    const r = FOREST.inner + Math.sqrt(rand()) * (FOREST.outer - FOREST.inner);
+    forest.push({ name: trees[Math.floor(rand() * trees.length)], x: Math.cos(a) * r * 1.2, z: Math.sin(a) * r, turn: rand() * 6.3, scale: 0.8 + rand() * 0.6 });
   }
   put(group, nature, 'TwistedTree_1', { x: -11, z: -10, turn: 0.6, scale: 0.7 });
   put(group, nature, 'DeadTree_1', { x: 12, z: 8, turn: 2, scale: 0.8 });
   // Undergrowth between the clearing and the trees.
   const small = [['Bush_Common', 0.7], ['Bush_Common_Flowers', 0.7], ['Fern_1', 0.5], ['Plant_1', 0.6], ['Grass_Common_Tall', 0.35], ['Grass_Wispy_Tall', 0.35], ['Grass_Common_Short', 0.35], ['Grass_Wispy_Short', 0.35], ['Flower_3_Group', 0.3], ['Flower_4_Group', 0.3], ['Clover_1', 0.4], ['Mushroom_Common', 0.5]];
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < FOREST.undergrowth; i++) {
     const a = rand() * Math.PI * 2;
-    const r = 7.5 + rand() * 8;
+    const r = 7.5 + rand() * 12;
     const [name, s] = small[Math.floor(rand() * small.length)];
-    put(group, nature, name, { x: Math.cos(a) * r * 1.2, z: Math.sin(a) * r, turn: rand() * 6.3, scale: s * (0.8 + rand() * 0.5) });
+    forest.push({ name, x: Math.cos(a) * r * 1.2, z: Math.sin(a) * r, turn: rand() * 6.3, scale: s * (0.8 + rand() * 0.5) });
   }
+  scatter(group, nature, forest);
   for (const [x, z, turn, s] of [[-9, 3, 0.4, 0.6], [10, -4, 2.2, 0.5], [3, 11, 1.1, 0.7], [-6, -9, 4, 0.45]]) put(group, nature, 'Rock_Medium_1', { x, z, turn, scale: s });
   put(group, nature, 'Rock_Medium_2', { x: -12, z: -2, turn: 1, scale: 0.6 });
   put(group, nature, 'Rock_Medium_3', { x: 8, z: 9, turn: 3, scale: 0.5 });
@@ -260,6 +330,10 @@ function outside(group, kits) {
   const fx = TABLE.rx + 3.6;
   fire.position.set(fx, 0, -1.5);
   group.add(fire);
+  const fireSparks = sparks(fire.position, { count: 40, radius: 0.4, rise: 1.8 });
+  const flies = fireflies({ count: 70, inner: 5.5, outer: 15 });
+  group.add(fireSparks, flies);
+  life.push(fireSparks, flies);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
     put(group, nature, 'Pebble_Round_2', { x: fx + Math.cos(a) * 0.8, z: -1.5 + Math.sin(a) * 0.8, turn: a, scale: 1.3 });
@@ -279,19 +353,28 @@ function outside(group, kits) {
   put(group, props, 'FarmCrate_Apple', { x: -TABLE.rx - 3.3, z: 1.6, turn: 0.2 });
   put(group, props, 'Bucket_Wooden_1', { x: fx - 1.4, z: 0.2 });
 
-  put(group, props, 'Mug', { x: 0.95, z: 0.45, y: TABLE.height });
-  put(group, props, 'FarmCrate_Apple', { x: -1.3, z: -0.45, y: TABLE.height, scale: 0.6, turn: 0.5 });
+  // Candles on the table to see the cards by (the user's call, 2026-12-10), where the tavern has them.
+  light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height }));
+  light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI }));
+  const candle = new THREE.PointLight('#ffb35c', 5, 5, 1.5);
+  candle.position.set(0, TABLE.height + 0.6, 0);
+  group.add(candle);
+  put(group, props, 'Mug', { x: 0.45, z: -0.55, y: TABLE.height, turn: 2 });
+  put(group, props, 'FarmCrate_Apple', { x: -1.6, z: 0.5, y: TABLE.height, scale: 0.6, turn: 0.5 });
   put(group, props, 'Scroll_1', { x: 1.6, z: -0.5, y: TABLE.height, turn: 0.8 });
 
+  // Late: the sun's down, the last of it on the horizon, moonlight from above.
   return {
-    sky: '#f2c08a',
-    skyTop: '#6f9bd1',
-    fog: { color: '#e9c79c', near: 18, far: 55 },
-    sun: { color: '#ffd6a0', intensity: 2.2, position: [-9, 6, -5] },
-    hemi: { sky: '#bcd4ff', ground: '#4a5a2a', intensity: 1.1 },
+    sky: '#6a4058',
+    skyTop: '#0e1630',
+    fog: { color: '#2a2438', near: 14, far: 45 },
+    sun: { color: '#9fb2ff', intensity: 0.55, position: [6, 10, 4] },
+    hemi: { sky: '#40507e', ground: '#1a2012', intensity: 0.5 },
     seat: { name: 'Stool', scale: 0.85, lift: 0 },
     tick(dt, time) {
       fire.userData.tick(time);
+      for (const l of life) l.userData.tick(dt, time);
+      candle.intensity = 5 + Math.sin(time * 13) * 0.5 + Math.sin(time * 29) * 0.4;
     },
   };
 }
@@ -325,5 +408,17 @@ export function buildScene(id, models) {
       scale: look.seat.scale,
     });
   }
+  // Only things near the table throw shadows: the sun's shadow pass drew every
+  // piece in the room, half of all draw calls, for shadows nobody sees.
+  group.updateMatrixWorld(true);
+  group.traverse((o) => {
+    if (!o.isMesh || !o.castShadow) return;
+    o.getWorldPosition(_spot);
+    if (Math.hypot(_spot.x / TABLE.rx, _spot.z / TABLE.rz) > SHADOW_REACH) o.castShadow = false;
+  });
   return { group, ...look };
 }
+
+/** Pieces further out than this (in table radii) don't cast shadows. */
+const SHADOW_REACH = 1.9;
+const _spot = new THREE.Vector3();

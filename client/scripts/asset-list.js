@@ -3,7 +3,8 @@
 // files into the same folders: add them here.
 
 const UBC = 'ubc/Universal Base Characters[Standard]';
-const OUTFITS = 'outfits-fantasy/Modular Character Outfits - Fantasy[Standard]';
+/** The full (Source) outfit kit: five styles and their gear (the user bought it, 2026-12-10). */
+const OUTFITS = 'outfits-source/Modular Character Outfits - Fantasy[Source]';
 const PARTS = `${OUTFITS}/Exports/glTF (Godot-Unreal)/Modular Parts`;
 const HAIR = `${UBC}/Hairstyles/Rigged to Head Bone/glTF (Godot -Unreal)`;
 
@@ -22,36 +23,54 @@ export const BODIES = {
   male: {
     skeleton: `${PARTS}/Male_Peasant_Body.gltf`,
     head: `${UBC}/Base Characters/Godot - UE/Superhero_Male_FullBody.gltf`,
-    parts: {
-      'peasant-body': `${PARTS}/Male_Peasant_Body.gltf`,
-      'peasant-arms': `${PARTS}/Male_Peasant_Arms.gltf`,
-      'peasant-legs': `${PARTS}/Male_Peasant_Legs.gltf`,
-      'peasant-feet': `${PARTS}/Male_Peasant_Feet.gltf`,
-      'ranger-body': `${PARTS}/Male_Ranger_Body.gltf`,
-      'ranger-arms': `${PARTS}/Male_Ranger_Arms.gltf`,
-      'ranger-legs': `${PARTS}/Male_Ranger_Legs.gltf`,
-      'ranger-feet': `${PARTS}/Male_Ranger_Feet_Boots.gltf`,
-      'ranger-pauldrons': `${PARTS}/Male_Ranger_Acc_Pauldron.gltf`,
-      hood: `${PARTS}/Male_Ranger_Head_Hood.gltf`,
-    },
+    parts: parts('Male', {
+      feet: { ranger: 'Ranger_Feet_Boots', knight: 'Knight_Feet_Armor' },
+      legs: { knight: 'Knight_Legs_Armor' },
+      gear: {
+        'shoulders-ranger': 'Ranger_Acc_Pauldron', 'shoulders-knight-round': 'Knight_Acc_Pauldron_Round', 'shoulders-knight-spike': 'Knight_Acc_Pauldron_Spike',
+      },
+    }),
   },
   female: {
     skeleton: `${PARTS}/Female_Peasant_Body.gltf`,
     head: `${UBC}/Base Characters/Godot - UE/Superhero_Female_FullBody.gltf`,
-    parts: {
-      'peasant-body': `${PARTS}/Female_Peasant_Body.gltf`,
-      'peasant-arms': `${PARTS}/Female_Peasant_Arms.gltf`,
-      'peasant-legs': `${PARTS}/Female_Peasant_Legs.gltf`,
-      'peasant-feet': `${PARTS}/Female_Peasant_Feet.gltf`,
-      'ranger-body': `${PARTS}/Female_Ranger_Body.gltf`,
-      'ranger-arms': `${PARTS}/Female_Ranger_Arms.gltf`,
-      'ranger-legs': `${PARTS}/Female_Ranger_Legs.gltf`,
-      'ranger-feet': `${PARTS}/Female_Ranger_Feet.gltf`,
-      'ranger-pauldrons': `${PARTS}/Female_Ranger_Acc_Pauldrons.gltf`,
-      hood: `${PARTS}/Female_Ranger_Head_Hood.gltf`,
-    },
+    parts: parts('Female', {
+      gear: {
+        'shoulders-ranger': 'Ranger_Acc_Pauldrons', 'shoulders-knight-round': 'Knight_Acc_Pauldrons_Round', 'shoulders-knight-spike': 'Knight_Acc_Pauldrons_Spike',
+      },
+    }),
   },
 };
+
+/**
+ * Every part for one body, as `<style>-body|arms|legs|feet` (the knight has
+ * an armoured and a cloth body) and the gear by its slot. `odd` names the
+ * files that don't follow the pack's usual pattern for this body.
+ */
+function parts(sex, odd) {
+  const file = name => `${PARTS}/${sex}_${name}.gltf`;
+  const out = {};
+  for (const style of ['Peasant', 'Ranger', 'Knight', 'Noble', 'Wizard']) {
+    const s = style.toLowerCase();
+    out[`${s}-body`] = file(style === 'Knight' ? 'Knight_Body_Armor' : `${style}_Body`);
+    out[`${s}-arms`] = file(`${style}_Arms`);
+    out[`${s}-legs`] = file(odd.legs?.[s] ?? `${style}_Legs`);
+    out[`${s}-feet`] = file(odd.feet?.[s] ?? `${style}_Feet`);
+  }
+  out['knight-cloth-body'] = file('Knight_Body_Cloth');
+  Object.assign(out, {
+    'head-hood': file('Ranger_Head_Hood'),
+    'head-armet': file('Knight_Head_Armet'),
+    'head-horns': file('Knight_Head_Horns'),
+    'head-crown': file('Noble_Head_Crown'),
+    'shoulders-noble': file('Noble_Acc_Pauldron'),
+    'shoulders-noble-lion': file('Noble_Acc_Pauldron_Lion'),
+    'neck-scarf': file('Knight_Acc_Scarf'),
+    'neck-gorget': file('Noble_Acc_Gorget'),
+  });
+  for (const [k, name] of Object.entries(odd.gear)) out[k] = file(name);
+  return out;
+}
 
 /** Hairstyles fit either body (they're rigged to the head bone). */
 export const HAIRSTYLES = {
@@ -63,11 +82,11 @@ export const HAIRSTYLES = {
   beard: `${HAIR}/Hair_Beard.gltf`,
 };
 
-/** Outfit colours: each outfit's pictures, the first the one its model carries. */
-export const OUTFIT_TEXTURES = {
-  peasant: [`${OUTFITS}/Textures/Peasant/T_Peasant_BaseColor.png`, `${OUTFITS}/Textures/Peasant/T_Peasant_2_BaseColor.png`],
-  ranger: [`${OUTFITS}/Textures/Ranger/T_Ranger_BaseColor.png`, `${OUTFITS}/Textures/Ranger/T_Ranger_3_BaseColor.png`],
-};
+/** Outfit colours: each style's three pictures, the first the one its model carries. */
+export const OUTFIT_TEXTURES = Object.fromEntries(['Peasant', 'Ranger', 'Knight', 'Noble', 'Wizard'].map(style => [
+  style.toLowerCase(),
+  ['', '_2', '_3'].map(n => `${OUTFITS}/Textures/${style}/T_${style}${n}_BaseColor.png`),
+]));
 
 const PROPS = 'fantasy-props/Exports/glTF';
 const VILLAGE = 'medieval-village/Medieval Village MegaKit[Standard]/glTF';

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { BODIES, DEFAULT_AVATAR, HAIRSTYLES, HAIR_COLORS, OUTFITS, OUTFIT_COLORS, SKIN_TONES } from '../../shared/avatar.js';
+import { BODIES, DEFAULT_AVATAR, HAIRSTYLES, HAIR_COLORS, HEADWEAR, NECKWEAR, SHOULDERS, STYLES, TOPS, OUTFIT_COLORS, SKIN_TONES } from '../../shared/avatar.js';
 import { createAvatar } from './render/avatarModel.js';
+import { GESTURES } from './render/gestures.js';
 import { loadModels, piece } from './render/models.js';
 import { h } from './ui/dom.js';
 
@@ -70,12 +71,22 @@ export async function startGallery(container, panel) {
     choose('Hair', HAIRSTYLES, 'hair'),
     choose('Hair colour', indexes(HAIR_COLORS.length), 'hairColor', HAIR_COLORS),
     choose('Skin', indexes(SKIN_TONES.length), 'skin', SKIN_TONES),
-    choose('Outfit', OUTFITS, 'outfit'),
-    choose('Outfit colour', indexes(OUTFIT_COLORS), 'outfitColor'),
+    choose('Top', TOPS, 'top'),
+    choose('Top colour', indexes(OUTFIT_COLORS), 'topColor'),
+    choose('Trousers', STYLES, 'legs'),
+    choose('Trousers colour', indexes(OUTFIT_COLORS), 'legsColor'),
+    choose('Boots', STYLES, 'feet'),
+    choose('Boots colour', indexes(OUTFIT_COLORS), 'feetColor'),
+    choose('Headwear', HEADWEAR, 'headwear'),
+    choose('Shoulders', SHOULDERS, 'shoulders'),
+    choose('Neck', NECKWEAR, 'neck'),
+    choose('Gear colour', indexes(OUTFIT_COLORS), 'gearColor'),
     choose('Beard', [false, true], 'beard'),
-    choose('Hood', [false, true], 'hood'),
     h('label', 'Clip', h('select', { onchange: (e) => { clip = e.target.value; view.play(clip); } },
       [...models.clips.keys()].sort().map(n => h('option', { selected: n === clip }, n)))),
+    h('label', 'Gesture', h('select', { onchange: (e) => { view.gesture(e.target.value); e.target.value = ''; } },
+      [h('option', { value: '' }, 'play one…'), ...Object.keys(GESTURES).map(n => h('option', { value: n }, n))])),
+    h('label.toggle', h('input', { type: 'checkbox', onchange: e => view.hold(e.target.checked) }), 'Hold a card'),
     h('p', `${(Object.values(models.manifest).reduce((n, v) => n + (v.bytes ?? 0), 0) / 1e6).toFixed(1)} MB in kits/anims; drag to turn, scroll to zoom`),
   ));
 

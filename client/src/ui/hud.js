@@ -1,3 +1,4 @@
+import { MAX_NAME, sanitizeName } from '../../../shared/avatar.js';
 import { EMOTES, SCENES } from '../../../shared/constants.js';
 import { DECKS } from '../../../shared/decks.js';
 import { EMOJI } from '../render/tableView.js';
@@ -6,13 +7,40 @@ import { inviteLink, progressText, resultText } from './format.js';
 
 // Everything over the 3D table: the room code and invite, the story, who's in,
 // your hand of cards, reveal / new round, the result, emotes and (host) the
-// deck and scene. Re-rendered from each state the server sends; the story box
-// keeps its text while you're typing in it.
+// deck and scene, and your look (the same picker as the title screen, sent
+// when you press Done). Re-rendered from each state the server sends; the
+// story and name boxes keep their text while you're typing in them.
 
-export function createHud(root, { actions, onLeave }) {
+export function createHud(root, { actions, onLeave, picker, profile, onProfile, onView, debug = false }) {
   let state = null;
   let copied = false;
   let settingsOpen = false;
+  /** Your look while you change it: { name, avatar }, or null when the panel's shut. */
+  let draft = null;
+  /** Seeing yourself from behind your chair. */
+  let thirdPerson = false;
+
+  const nameInput = h('input.name', {
+    maxLength: MAX_NAME,
+    autocomplete: 'nickname',
+    oninput: (e) => { draft.name = e.target.value; },
+  });
+
+  function openLook() {
+    draft = { name: profile.name, avatar: { ...profile.avatar } };
+    nameInput.value = draft.name;
+    picker.edit(draft.avatar, (a) => { draft.avatar = a; });
+    settingsOpen = false;
+    render();
+  }
+
+  function saveLook() {
+    const name = sanitizeName(draft.name) ?? profile.name;
+    onProfile({ name, avatar: draft.avatar });
+    actions.profile({ name, avatar: draft.avatar });
+    draft = null;
+    render();
+  }
 
   const story = h('input.story', {
     placeholder: 'What are we estimating?',
@@ -47,7 +75,9 @@ export function createHud(root, { actions, onLeave }) {
       ),
       h('div.panel.storyBox', h('span.label', `Round ${state.round.number}`), story),
       h('div.panel.menu',
-        state.you?.host ? h('button.small', { type: 'button', onclick: () => { settingsOpen = !settingsOpen; render(); } }, '⚙') : null,
+        state.you?.host ? h('button.small', { type: 'button', title: 'Room settings', onclick: () => { settingsOpen = !settingsOpen; draft = null; render(); } }, '⚙') : null,
+        h('button.small', { type: 'button', onclick: () => (draft ? (draft = null, render()) : openLook()) }, 'Look'),
+        !debug ? null : h('button.small', { type: 'button', title: 'Debug: see yourself from behind your chair', onclick: () => { thirdPerson = !thirdPerson; onView(thirdPerson); render(); } }, thirdPerson ? '1st person' : '3rd person'),
         h('button.small', { type: 'button', onclick: () => actions.profile({ spectator: seated }) }, seated ? 'Watch' : 'Sit down'),
         h('button.small', { type: 'button', onclick: onLeave }, 'Leave'),
       ),
@@ -95,7 +125,17 @@ export function createHud(root, { actions, onLeave }) {
 
     const emotes = h('div.emotes', EMOTES.map(e => h('button.emote', { type: 'button', title: e, onclick: () => actions.emote(e) }, EMOJI[e])));
 
-    root.replaceChildren(top, settings ?? '', people, result ?? '', h('div.bottom', controls, hand, emotes));
+    const look = draft ? h('div.panel.lookEditor',
+      h('h2', 'Your look'),
+      h('label', 'Name', nameInput),
+      picker.el,
+      h('div.row',
+        h('button.primary', { type: 'button', onclick: saveLook }, 'Done'),
+        h('button.small', { type: 'button', onclick: () => { draft = null; render(); } }, 'Cancel'),
+      ),
+    ) : null;
+
+    root.replaceChildren(top, settings ?? '', people, result ?? '', h('div.bottom', controls, hand, emotes), look ?? '');
   }
 
   return {

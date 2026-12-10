@@ -2,9 +2,9 @@
   "characters": {
     "male": {
       "file": "characters/male.glb",
-      "height": 1.87,
+      "height": 1.9,
       "width": 1.8,
-      "depth": 0.37,
+      "depth": 0.41,
       "meshes": {
         "eyebrows": {
           "triangles": 984
@@ -39,11 +39,77 @@
         "ranger-feet": {
           "triangles": 9172
         },
-        "ranger-pauldrons": {
+        "knight-body": {
+          "triangles": 6042
+        },
+        "knight-arms": {
+          "triangles": 9144
+        },
+        "knight-legs": {
+          "triangles": 3000
+        },
+        "knight-feet": {
+          "triangles": 1856
+        },
+        "noble-body": {
+          "triangles": 1736
+        },
+        "noble-arms": {
+          "triangles": 5400
+        },
+        "noble-legs": {
+          "triangles": 1528
+        },
+        "noble-feet": {
+          "triangles": 3773
+        },
+        "wizard-body": {
+          "triangles": 1228
+        },
+        "wizard-arms": {
+          "triangles": 5184
+        },
+        "wizard-legs": {
+          "triangles": 1372
+        },
+        "wizard-feet": {
+          "triangles": 2620
+        },
+        "knight-cloth-body": {
+          "triangles": 2536
+        },
+        "head-hood": {
+          "triangles": 2136
+        },
+        "head-armet": {
+          "triangles": 1698
+        },
+        "head-horns": {
+          "triangles": 1830
+        },
+        "head-crown": {
+          "triangles": 3968
+        },
+        "shoulders-noble": {
+          "triangles": 1192
+        },
+        "shoulders-noble-lion": {
+          "triangles": 928
+        },
+        "neck-scarf": {
+          "triangles": 471
+        },
+        "neck-gorget": {
+          "triangles": 888
+        },
+        "shoulders-ranger": {
           "triangles": 1376
         },
-        "hood": {
-          "triangles": 2136
+        "shoulders-knight-round": {
+          "triangles": 2976
+        },
+        "shoulders-knight-spike": {
+          "triangles": 628
         },
         "hair-buzzed": {
           "triangles": 830
@@ -64,13 +130,13 @@
           "triangles": 1034
         }
       },
-      "bytes": 1906168
+      "bytes": 4515144
     },
     "female": {
       "file": "characters/female.glb",
-      "height": 1.85,
+      "height": 1.87,
       "width": 1.66,
-      "depth": 0.38,
+      "depth": 0.43,
       "meshes": {
         "eyebrows": {
           "triangles": 1480
@@ -105,11 +171,77 @@
         "ranger-feet": {
           "triangles": 9172
         },
-        "ranger-pauldrons": {
+        "knight-body": {
+          "triangles": 3450
+        },
+        "knight-arms": {
+          "triangles": 2028
+        },
+        "knight-legs": {
+          "triangles": 2392
+        },
+        "knight-feet": {
+          "triangles": 1856
+        },
+        "noble-body": {
+          "triangles": 3720
+        },
+        "noble-arms": {
+          "triangles": 4908
+        },
+        "noble-legs": {
+          "triangles": 1800
+        },
+        "noble-feet": {
+          "triangles": 2424
+        },
+        "wizard-body": {
+          "triangles": 2858
+        },
+        "wizard-arms": {
+          "triangles": 5152
+        },
+        "wizard-legs": {
+          "triangles": 1372
+        },
+        "wizard-feet": {
+          "triangles": 2244
+        },
+        "knight-cloth-body": {
+          "triangles": 2536
+        },
+        "head-hood": {
+          "triangles": 2136
+        },
+        "head-armet": {
+          "triangles": 1698
+        },
+        "head-horns": {
+          "triangles": 1830
+        },
+        "head-crown": {
+          "triangles": 3968
+        },
+        "shoulders-noble": {
+          "triangles": 1192
+        },
+        "shoulders-noble-lion": {
+          "triangles": 928
+        },
+        "neck-scarf": {
+          "triangles": 471
+        },
+        "neck-gorget": {
+          "triangles": 888
+        },
+        "shoulders-ranger": {
           "triangles": 1376
         },
-        "hood": {
-          "triangles": 2136
+        "shoulders-knight-round": {
+          "triangles": 2976
+        },
+        "shoulders-knight-spike": {
+          "triangles": 628
         },
         "hair-buzzed": {
           "triangles": 830
@@ -130,28 +262,138 @@
           "triangles": 1034
         }
       },
-      "bytes": 2225516
+      "bytes": 4352756
     }
   },
   "outfits": {
     "peasant": [
       {
         "file": "textures/peasant-0.webp",
+        "swatch": [
+          "#463723",
+          "#563815"
+        ],
         "bytes": 41790
       },
       {
         "file": "textures/peasant-1.webp",
+        "swatch": [
+          "#2f281d",
+          "#4f472e"
+        ],
         "bytes": 36220
+      },
+      {
+        "file": "textures/peasant-2.webp",
+        "swatch": [
+          "#47382a",
+          "#46260d"
+        ],
+        "bytes": 36070
       }
     ],
     "ranger": [
       {
         "file": "textures/ranger-0.webp",
+        "swatch": [
+          "#424025",
+          "#3b3b17"
+        ],
         "bytes": 59050
       },
       {
         "file": "textures/ranger-1.webp",
+        "swatch": [
+          "#26231f",
+          "#505146"
+        ],
+        "bytes": 41484
+      },
+      {
+        "file": "textures/ranger-2.webp",
+        "swatch": [
+          "#413623",
+          "#46370b"
+        ],
         "bytes": 47254
+      }
+    ],
+    "knight": [
+      {
+        "file": "textures/knight-0.webp",
+        "swatch": [
+          "#706d63",
+          "#692f1c"
+        ],
+        "bytes": 125978
+      },
+      {
+        "file": "textures/knight-1.webp",
+        "swatch": [
+          "#765323",
+          "#855b13"
+        ],
+        "bytes": 107390
+      },
+      {
+        "file": "textures/knight-2.webp",
+        "swatch": [
+          "#62635a",
+          "#64645c"
+        ],
+        "bytes": 107734
+      }
+    ],
+    "noble": [
+      {
+        "file": "textures/noble-0.webp",
+        "swatch": [
+          "#5f3a23",
+          "#905a08"
+        ],
+        "bytes": 86898
+      },
+      {
+        "file": "textures/noble-1.webp",
+        "swatch": [
+          "#464338",
+          "#594417"
+        ],
+        "bytes": 85474
+      },
+      {
+        "file": "textures/noble-2.webp",
+        "swatch": [
+          "#514928",
+          "#473004"
+        ],
+        "bytes": 80710
+      }
+    ],
+    "wizard": [
+      {
+        "file": "textures/wizard-0.webp",
+        "swatch": [
+          "#4f3c22",
+          "#986306"
+        ],
+        "bytes": 75018
+      },
+      {
+        "file": "textures/wizard-1.webp",
+        "swatch": [
+          "#533720",
+          "#976306"
+        ],
+        "bytes": 73884
+      },
+      {
+        "file": "textures/wizard-2.webp",
+        "swatch": [
+          "#492a25",
+          "#450000"
+        ],
+        "bytes": 62210
       }
     ]
   },

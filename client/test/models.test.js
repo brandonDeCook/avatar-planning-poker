@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BODIES, HAIRSTYLES, OUTFITS } from '../../shared/avatar.js';
+import { BODIES, DEFAULT_AVATAR, HAIRSTYLES, HEADWEAR, NECKWEAR, OUTFIT_COLORS, SHOULDERS, STYLES, TOPS } from '../../shared/avatar.js';
 import { CLIPS, visibleParts } from '../src/render/avatarModel.js';
 
 // The imported models (scripts/import-assets.js) against the code that uses
@@ -14,8 +14,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MODELS = join(HERE, '..', 'public', 'models');
 const manifest = JSON.parse(readFileSync(join(MODELS, 'manifest.json'), 'utf8'));
 
-/** Everything the game downloads for a room (MB): the plan's budget, with room for the paid packs' extras. */
-const BUDGET_MB = 12;
+/** Everything the game downloads for a room (MB): with the full outfit kit (both bodies carry all five styles). */
+const BUDGET_MB = 18;
 
 test('every file the manifest names is on disk', () => {
   const files = [
@@ -31,28 +31,35 @@ test('both bodies have every part any avatar can ask for', () => {
   for (const body of BODIES) {
     const meshes = manifest.characters[body]?.meshes;
     assert.ok(meshes, `no ${body} body`);
-    for (const hair of HAIRSTYLES) {
-      for (const outfit of OUTFITS) {
-        for (const extra of [{ beard: true, hood: false }, { beard: false, hood: true }]) {
-          for (const part of visibleParts({ body, hair, outfit, ...extra })) assert.ok(meshes[part], `${body} has no ${part}`);
-        }
-      }
-    }
+    const ask = a => { for (const part of visibleParts({ ...DEFAULT_AVATAR, body, beard: true, ...a })) assert.ok(meshes[part], `${body} has no ${part}`); };
+    for (const hair of HAIRSTYLES) ask({ hair });
+    for (const top of TOPS) ask({ top });
+    for (const style of STYLES) ask({ legs: style, feet: style });
+    for (const headwear of HEADWEAR) ask({ headwear });
+    for (const shoulders of SHOULDERS) ask({ shoulders });
+    for (const neck of NECKWEAR) ask({ neck });
   }
 });
 
 test('your own avatar hides its head (the camera is in it) and keeps its body', () => {
-  const parts = visibleParts({ body: 'male', hair: 'long', outfit: 'ranger', beard: true, hood: false }, { self: true });
-  for (const p of ['head', 'eyes', 'hair-long', 'beard']) assert.ok(!parts.has(p), p);
+  const parts = visibleParts({ ...DEFAULT_AVATAR, hair: 'long', beard: true, top: 'ranger', legs: 'ranger', headwear: 'crown', neck: 'scarf' }, { self: true });
+  for (const p of ['head', 'eyes', 'hair-long', 'beard', 'head-crown', 'neck-scarf']) assert.ok(!parts.has(p), p);
   for (const p of ['ranger-body', 'ranger-arms', 'ranger-legs']) assert.ok(parts.has(p), p);
+});
+
+test('a hood hides the hair, a helmet the beard too, a crown neither', () => {
+  const on = headwear => visibleParts({ ...DEFAULT_AVATAR, hair: 'long', beard: true, headwear });
+  assert.ok(!on('hood').has('hair-long') && on('hood').has('beard'));
+  assert.ok(!on('armet').has('hair-long') && !on('armet').has('beard'));
+  assert.ok(on('crown').has('hair-long') && on('crown').has('beard'));
 });
 
 test('every clip the game plays was imported', () => {
   for (const clip of Object.values(CLIPS)) assert.ok(manifest.anims.clips[clip], clip);
 });
 
-test('every outfit has a colour picture', () => {
-  for (const outfit of OUTFITS) assert.ok(manifest.outfits[outfit]?.length > 0, outfit);
+test('every style has all its colour pictures', () => {
+  for (const style of STYLES) assert.equal(manifest.outfits[style]?.length, OUTFIT_COLORS, style);
 });
 
 test('every kit piece the scenes place was imported', () => {

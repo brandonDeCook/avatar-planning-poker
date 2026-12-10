@@ -17,21 +17,50 @@ down, then turning them over together. You see it through your own eyes.
 - 2026-12-10 (after M0): **first person**: you sit in your chair and look
   round from there (drag to look, scroll to zoom, double-click to look back
   at the table). Scenes are the **tavern** (default) and **outdoors** (a
-  clearing in the woods at sunset, with a campfire); the meeting room is
+  clearing in the woods after sunset, with a campfire); the meeting room is
   dropped. The user downloaded the free tiers.
+- 2026-12-10 (M2): **the card is held, then laid**: once you vote, your
+  avatar holds the card up in its right hand, its back to the table; at the
+  reveal each player in turn reaches out and lays it face up in front of
+  them. You see your own hand holding yours and putting it down. Phones keep
+  their shadows. Outdoors is **later, after sunset** (darker, moonlit,
+  candles on the table) in **thick woods**; the tavern **15 % darker**.
 
 ## Seeing the table
 
 - You see through your own avatar's eyes; your head is hidden, your body
-  and hands are below you. Watchers stand in a back corner.
+  and hands are below you. Watchers stand in a back corner. A **3rd
+  person** view (camera up behind your chair) is a debug tool only: its
+  button shows in the room's menu with `?debug` (the user's call,
+  2026-12-10). Your card stays flat once laid in either view.
 - Seats fill **opposite first** (front, back, right, left, then the gaps:
   `SEAT_ORDER` in client/src/render/seats.js), so a small team faces each
   other instead of sitting elbow to elbow.
-- At the reveal each card turns over, then **stands up and turns to face
-  you**, bigger the further away it is (up to 1.5×), so you can read it
-  from across the table. Your own card stays flat in front of you.
-- Name tags over everyone else; emote bubbles over their heads, and they
-  talk while the bubble's up.
+- Voting puts the card **in your avatar's right hand**, its back to everyone
+  else (client/src/render/cards.js), **palm facing its holder** (the user's
+  call: "facing inwards", like holding a phone; the fingers left as they
+  are, the card simply placed in the hand). The card goes **only where the
+  hand is**: it lies along the palm toward the fingers, leaning like "/"
+  (`HELD_ROLL`), never turned to the camera, so looking round doesn't
+  move yours. Every held card is the **same real-card size**, yours and
+  everyone else's (`HELD_SCALE`).
+  You see your own right hand holding yours in the lower right of your
+  view, and at the reveal you reach out and put it
+  down, a little slower than everyone else's (0.45 s reach, 0.8 s down).
+- At the reveal each player in turn (0.16 s apart, from seat 0) **reaches out
+  and lays the card face up** in front of them (0.45 s, an arc from hand to
+  table); then it **stands up and turns to face you**, bigger the further
+  away it is (up to 1.5×), so you can read it from across the table. Your
+  own stays flat in front of you.
+- Heads turn to whoever just did something (picked up or put back a card,
+  sent an emote) for 2.5 s; otherwise everyone glances at someone, or the
+  table, every 2.5–7 s.
+- Name tags over everyone else; emote bubbles over their heads, and they act
+  the emote out (posed by hand on the bones, client/src/render/gestures.js)
+  and talk while the bubble's up.
+- Phones and small tablets draw cheaper (`?lite`; `?full` overrides): no
+  antialiasing, pixel ratio up to 1.5, a 1024 shadow map. Only things near
+  the table cast shadows, everywhere.
 
 ## A room
 
@@ -76,13 +105,20 @@ other, and a host who's away shouldn't stall the meeting.
 ## Reactions
 
 Anyone can send an emote (👋 👍 🤔 😂 🤦 🎉): a bubble over their head for 2.6 s,
-and from M4 their avatar acts it out. Emotes are passed on, never stored, and
+and their avatar acts it out. Emotes are passed on, never stored, and
 rate-limited (2 a second).
 
 ## Avatars
 
 Body (man or woman), skin tone (6), hairstyle (bald, buzzed, pixie, parted,
-long, buns), hair colour (10), beard, outfit (villager or ranger) and its
-colour (2 each in the free packs), hood. Shown on a turntable on the title
-screen as you pick; saved in the browser and sent on joining. A hood hides
-the hair under it. Changing it mid-session comes with the builder (M2).
+long, buns), hair colour (10), beard. Clothes from the full outfit kit (the
+user bought it, 2026-12-10), **mix and match**: a top (villager, ranger,
+knight armour, knight tunic, noble, wizard), trousers and boots (any of the
+five styles), each in its own colour (3 per style); headwear (hood, helmet,
+horned helmet, crown), shoulders (ranger, knight, spiked, noble, lion) and
+neck (scarf, gorget) in the gear's colour. **Outfit** dresses you in one
+style head to toe at a tap. A hood hides the hair, a helmet the beard too.
+Avatars saved before the kit keep their outfit, colour and hood. Shown on a
+turntable on the title screen as you pick; saved in the browser and sent on
+joining. **Look** in the room's menu opens the same picker (and
+your name) over the table; Done sends it to everyone.

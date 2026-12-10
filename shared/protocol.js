@@ -2,7 +2,7 @@
 // (client/src/net/connection.js) can't drift apart. Bump PROTOCOL_VERSION
 // whenever a payload changes shape; the client refuses a server that differs.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export const EVENTS = {
   /** server → client on connect: `{ protocol }` */
