@@ -10,7 +10,7 @@ param sku string
 param nodeVersion string
 @description('Browser origins the server accepts (CLIENT_ORIGINS).')
 param clientOrigins array
-@description('Application Insights, for the server's errors and players online.')
+@description('Application Insights, for the server errors and players online.')
 param insightsConnectionString string
 param tags object
 
