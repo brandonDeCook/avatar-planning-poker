@@ -70,7 +70,8 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
         const at = room.round.revealAt;
         const timer = setTimeout(() => {
           reveals.delete(room);
-          room.finishReveal(now());
+          // A timer can fire a millisecond before the clock reads its deadline: it's this deadline's, so it's time.
+          room.finishReveal(Math.max(now(), at));
           broadcast(room);
         }, Math.max(1, at - now()));
         timer.unref();

@@ -6,8 +6,8 @@ import { createPokerServer, rateLimiter } from '../app.js';
 
 // Real sockets against the server on a free port.
 
-async function start() {
-  const server = createPokerServer({ clientOrigins: ['http://localhost'] });
+async function start(options = {}) {
+  const server = createPokerServer({ clientOrigins: ['http://localhost'], ...options });
   const port = await server.listen(0);
   const url = `http://localhost:${port}`;
   const clients = [];
@@ -44,16 +44,18 @@ function next(socket, event) {
   return new Promise(resolve => socket.waiting.set(event, [...(socket.waiting.get(event) ?? []), resolve]));
 }
 
-test('/health answers', async () => {
+test('/health answers', async (t) => {
   const s = await start();
+  t.after(s.stop);
   const res = await fetch(`${s.url}/health`);
   assert.equal(res.status, 200);
   assert.equal((await res.json()).protocol, PROTOCOL_VERSION);
-  await s.stop();
 });
 
-test('two players vote and reveal; nobody sees a card early', async () => {
+test('two players vote and reveal; nobody sees a card early', async (t) => {
   const s = await start();
+  // Closed even when an assertion fails, so a failure can't leave the run hanging.
+  t.after(s.stop);
   const a = await s.client();
   const b = await s.client();
 
@@ -89,11 +91,11 @@ test('two players vote and reveal; nobody sees a card early', async () => {
   assert.equal(revealed.round.revealed, true);
   assert.equal(revealed.round.summary.nearest, '8');
   assert.equal(revealed.players.find(p => p.name === 'Bob').card, '5');
-  await s.stop();
 });
 
-test('a dropped player takes their seat back with the token', async () => {
+test('a dropped player takes their seat back with the token', async (t) => {
   const s = await start();
+  t.after(s.stop);
   const a = await s.client();
   const b = await s.client();
   a.emit(EVENTS.CREATE, { name: 'Ada' });
@@ -111,11 +113,11 @@ test('a dropped player takes their seat back with the token', async () => {
   const back = await next(b2, EVENTS.STATE);
   assert.equal(back.you.id, you.id);
   assert.equal(back.players.find(p => p.name === 'Bob').connected, true);
-  await s.stop();
 });
 
-test('errors come back as reasons', async () => {
+test('errors come back as reasons', async (t) => {
   const s = await start();
+  t.after(s.stop);
   const a = await s.client();
   a.emit(EVENTS.JOIN, { code: 'NOPE2', name: 'Ada' });
   assert.equal((await next(a, EVENTS.ERROR)).reason, 'no-room');
@@ -123,11 +125,11 @@ test('errors come back as reasons', async () => {
   assert.equal((await next(a, EVENTS.ERROR)).reason, 'no-seat');
   a.emit(EVENTS.REJOIN, { token: 'made-up' });
   assert.equal((await next(a, EVENTS.ERROR)).reason, 'no-seat');
-  await s.stop();
 });
 
-test('emotes go to the whole room; unknown ones are dropped', async () => {
+test('emotes go to the whole room; unknown ones are dropped', async (t) => {
   const s = await start();
+  t.after(s.stop);
   const a = await s.client();
   const b = await s.client();
   a.emit(EVENTS.CREATE, { name: 'Ada' });
@@ -137,7 +139,6 @@ test('emotes go to the whole room; unknown ones are dropped', async () => {
   b.emit(EVENTS.EMOTE, { emote: 'not-one' });
   a.emit(EVENTS.EMOTE, { emote: 'wave' });
   assert.deepEqual(await next(b, EVENTS.EMOTE), { from: you.id, emote: 'wave' });
-  await s.stop();
 });
 
 test('paper balls are room-scoped, rate-limited, and cannot forge the sender', { timeout: 5000 }, async (t) => {
@@ -194,4 +195,21 @@ test('reset cancels the scheduled reveal and a reconnect receives the remaining 
   assert.equal(after.round.revealed, false);
   assert.equal(after.round.number, 2);
   assert.equal(after.round.story, 'Still collecting');
+});
+
+test('the reveal comes when its timer fires, even on a clock that lags the timers', { timeout: 7000 }, async (t) => {
+  // This clock runs 1 % slow: when the 3 s timer fires it reads 30 ms short of
+  // the deadline, as a real one can by a millisecond (it failed CI that way).
+  const base = Date.now();
+  const s = await start({ now: () => base + (Date.now() - base) * 0.99 });
+  t.after(s.stop);
+  const a = await s.client();
+  a.emit(EVENTS.CREATE, { name: 'Ada' });
+  await next(a, EVENTS.STATE);
+  a.emit(EVENTS.VOTE, { card: '5' });
+  await next(a, EVENTS.STATE);
+  a.emit(EVENTS.REVEAL, {});
+  assert.notEqual((await next(a, EVENTS.STATE)).round.revealAt, null);
+  // The very next state is the reveal, not a "still counting" one.
+  assert.equal((await next(a, EVENTS.STATE)).round.revealed, true);
 });
