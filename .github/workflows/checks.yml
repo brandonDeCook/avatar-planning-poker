@@ -1,0 +1,94 @@
+# Checks — the first stage of the deploy workflow (cd.yml calls it), so they run
+# on every push to main (a merged PR). Nothing runs on PRs themselves.
+#
+# lint     — ESLint over the whole repo (includes the determinism rules)
+# shared   — unit tests (node:test)
+# server   — unit tests (node:test)
+# client   — unit tests (node:test) + full Vite build
+# infra    — Bicep build + lint
+
+name: Checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run lint
+
+  shared:
+    name: Shared — test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # No dependencies to install.
+      - run: npm test
+        working-directory: shared
+
+  server:
+    name: Server — test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm test
+        working-directory: server
+
+  client:
+    name: Client — test + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - run: npm test
+        working-directory: client
+      - name: Build
+        run: npm run build
+        working-directory: client
+        env:
+          # Placeholder — only needs to be a valid string for the build to succeed
+          VITE_SERVER_URL: http://localhost:5200
+
+  infra:
+    name: Infra — Bicep build + lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Bicep
+        run: az bicep install
+      - name: Build and lint
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
+          az bicep lint --file infra/main.bicep

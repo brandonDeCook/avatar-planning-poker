@@ -1,0 +1,25 @@
+# Dependencies & builds
+node_modules/
+dist/
+coverage/
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+vite.config.js.timestamp-*
+tmp/
+
+# Blender backups
+*.blend1
+
+# Raw asset packs (licensed to download, not to commit raw: M1 imports from here)
+art/raw/

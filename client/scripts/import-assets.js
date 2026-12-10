@@ -1,0 +1,331 @@
+// Imports the models the game uses (scripts/asset-list.js) from the raw packs
+// in art/raw/ into public/models/, ready for Three.js:
+//
+//   characters/<body>.glb   one skeleton and every part that fits it, each a
+//                           mesh named by its key (head, hair-long, ranger-body, ...)
+//   textures/<outfit>-<n>.webp   the outfits' other colours
+//   anims/ual.glb           the clips the client names, on a bare skeleton
+//   props.glb, village.glb, nature.glb   static pieces, each a root node named by its key
+//   manifest.json           keys, sizes, clips; the client and tests read it
+//
+// Every part keeps its own bind matrices but moves the body's shared bones,
+// so a hairstyle made on one skeleton sits on the other's head. Clips keep
+// rotations only (plus the pelvis's height), so the animation library's
+// mannequin doesn't stretch our bodies to its proportions. Normal and
+// roughness maps are dropped (the look is soft and flat; a third of the
+// download), colour pictures shrunk and stored as WebP, meshes quantized.
+// The output is committed, so builds need nothing outside git.
+//
+// Usage: npm run import-assets [-- <art/raw folder>]
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Document, NodeIO, getBounds } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { compactPrimitive, dedup, mergeDocuments, prune, quantize, resample, textureCompress, unpartition } from '@gltf-transform/functions';
+import sharp from 'sharp';
+import { ANIMS, BODIES, HAIRSTYLES, NATURE_PIECES, OUTFIT_TEXTURES, PROP_PIECES, VILLAGE_PIECES } from './asset-list.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '..', '..');
+const RAW = resolve(process.argv[2] ?? join(REPO, 'art', 'raw'));
+const OUT = resolve(HERE, '..', 'public', 'models');
+const SRC = resolve(HERE, '..', 'src');
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+
+/** Bones whose skin is the head: the rest of a full body is cut away. */
+const HEAD_BONES = new Set(['Head', 'neck_01']);
+/** Pixels a side, at most. */
+const TEXTURE_SIZE = { character: 1024, hair: 512, scene: 512 };
+
+const round = v => Math.round(v * 100) / 100;
+const size = ({ min, max }) => [0, 1, 2].map(i => round(max[i] - min[i]));
+// A 1×1 grey picture for one a model names that the pack doesn't have.
+const BLANK = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#808080' } }).png().toBuffer();
+
+/** Every picture in a pack (its first folder under art/raw/), by file name. */
+const pictures = new Map();
+function findPicture(pack, name) {
+  if (!pictures.has(pack)) {
+    const found = new Map();
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.png$/i.test(entry.name) && !found.has(entry.name)) found.set(entry.name, path);
+      }
+    };
+    walk(join(RAW, pack));
+    pictures.set(pack, found);
+  }
+  const found = pictures.get(pack);
+  return found.get(name) ?? found.get(name.replace(/_png\.png$/, '.png'));
+}
+
+/**
+ * A .gltf with only its colour pictures. Some files name pictures that sit
+ * elsewhere in the pack, or under a slightly different name (`_png.png`).
+ */
+async function load(rel) {
+  const file = join(RAW, rel);
+  if (!existsSync(file)) throw new Error(`Missing ${rel}: download the packs into ${RAW} (docs/assets.md)`);
+  if (file.endsWith('.glb')) return io.read(file);
+  const dir = dirname(file);
+  const json = JSON.parse(readFileSync(file, 'utf8'));
+  for (const m of json.materials ?? []) {
+    delete m.normalTexture;
+    delete m.occlusionTexture;
+    delete m.emissiveTexture;
+    if (m.pbrMetallicRoughness) delete m.pbrMetallicRoughness.metallicRoughnessTexture;
+    if (m.extensions) delete m.extensions.KHR_materials_specular;
+  }
+  const used = new Set((json.materials ?? []).map(m => m.pbrMetallicRoughness?.baseColorTexture?.index).filter(i => i !== undefined).map(i => json.textures[i].source));
+  const resources = {};
+  for (const b of json.buffers) resources[b.uri] = new Uint8Array(readFileSync(join(dir, decodeURIComponent(b.uri))));
+  (json.images ?? []).forEach((image, i) => {
+    const name = decodeURIComponent(image.uri);
+    const path = existsSync(join(dir, name)) ? join(dir, name) : used.has(i) ? findPicture(rel.split('/')[0], basename(name)) : null;
+    if (!path && used.has(i)) console.warn(`  ${rel}: no picture ${name}`);
+    resources[image.uri] = path ? new Uint8Array(readFileSync(path)) : BLANK;
+  });
+  const doc = await io.readJSON({ json, resources });
+  for (const m of doc.getRoot().listMaterials()) m.setMetallicFactor(0).setRoughnessFactor(1);
+  await doc.transform(prune());
+  return doc;
+}
+
+async function write(doc, file, { whole = false } = {}) {
+  await doc.transform(quantize({ quantizationVolume: whole ? 'scene' : 'mesh', quantizePosition: 16, quantizeTexcoord: 16 }));
+  const bytes = await io.writeBinary(doc);
+  mkdirSync(dirname(join(OUT, file)), { recursive: true });
+  writeFileSync(join(OUT, file), bytes);
+  return bytes.byteLength;
+}
+
+async function shrink(doc, px) {
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [px, px], quality: 82 }));
+}
+
+/** Drops every triangle of `primitive` not wholly skinned to HEAD_BONES. */
+function keepHead(primitive, joints) {
+  const J = primitive.getAttribute('JOINTS_0');
+  const W = primitive.getAttribute('WEIGHTS_0');
+  const indices = primitive.getIndices();
+  const head = [];
+  const j = [];
+  const w = [];
+  for (let v = 0; v < J.getCount(); v++) {
+    J.getElement(v, j);
+    W.getElement(v, w);
+    const top = w.indexOf(Math.max(...w));
+    head[v] = HEAD_BONES.has(joints[j[top]].getName());
+  }
+  const kept = [];
+  const tri = indices.getArray();
+  for (let i = 0; i < tri.length; i += 3) {
+    if (head[tri[i]] && head[tri[i + 1]] && head[tri[i + 2]]) kept.push(tri[i], tri[i + 1], tri[i + 2]);
+  }
+  indices.setArray(new Uint32Array(kept));
+  compactPrimitive(primitive);
+}
+
+/** Material names the client looks for: skin is tinted, hair is tinted, outfits swap pictures. */
+function materialName(name) {
+  if (/Superhero|Regular_(Male|Female)/i.test(name)) return 'skin';
+  if (/Hair/i.test(name)) return 'hair';
+  if (/Eye/i.test(name)) return 'eyes';
+  if (/Peasant/i.test(name)) return 'peasant';
+  if (/Ranger/i.test(name)) return 'ranger';
+  return name;
+}
+
+/** The mean colour of a picture's opaque, mid-bright pixels: the tint maths' base (avatarModel.js). */
+async function meanColour(path) {
+  const { data, info } = await sharp(path).resize(128, 128).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < info.width * info.height * 4; i += 4) {
+    const l = (data[i] + data[i + 1] + data[i + 2]) / 3;
+    if (data[i + 3] < 200 || l < 50 || l > 245) continue;
+    for (let c = 0; c < 3; c++) sum[c] += data[i + c];
+    n++;
+  }
+  return sum.map(s => round(s / n / 255));
+}
+
+/**
+ * One body: the skeleton's file (its meshes dropped), then every part
+ * merged in, its mesh moved under the Armature and its skin pointed at the
+ * same bones (keeping its own bind matrices).
+ */
+async function buildBody(key, entry) {
+  // Load with the joints still on their own copies; repoint them, then drop the copies.
+  const doc = await load(entry.skeleton);
+  const root = doc.getRoot();
+  const armature = root.listScenes()[0].listChildren()[0];
+  for (const node of armature.listChildren()) if (node.getMesh()) node.dispose();
+  const bones = new Map();
+  armature.traverse(n => !n.getMesh() && bones.set(n.getName(), n));
+  const meshes = {};
+
+  async function add(rel, pick) {
+    const part = await load(rel);
+    const source = part.getRoot().listScenes()[0];
+    const scene = mergeDocuments(doc, part).get(source);
+    const theirs = scene.listChildren()[0];
+    for (const node of theirs.listChildren()) {
+      if (!node.getMesh()) continue;
+      const name = pick(node);
+      if (!name) continue;
+      if (name === 'head') for (const p of node.getMesh().listPrimitives()) keepHead(p, node.getSkin().listJoints());
+      const skin = node.getSkin();
+      const joints = skin.listJoints();
+      for (const joint of joints) skin.removeJoint(joint);
+      for (const joint of joints) {
+        const bone = bones.get(joint.getName());
+        if (!bone) throw new Error(`${rel}: bone ${joint.getName()} isn't on the ${key} skeleton`);
+        skin.addJoint(bone);
+      }
+      skin.setSkeleton(null);
+      node.setName(name);
+      node.getMesh().setName(name);
+      for (const p of node.getMesh().listPrimitives()) {
+        const m = p.getMaterial();
+        if (m) m.setName(materialName(m.getName()));
+      }
+      theirs.removeChild(node);
+      armature.addChild(node);
+      meshes[name] = { triangles: node.getMesh().listPrimitives().reduce((n, p) => n + p.getIndices().getCount() / 3, 0) };
+    }
+    const extra = [];
+    scene.traverse(node => extra.push(node));
+    for (const node of extra) node.dispose();
+    scene.dispose();
+  }
+
+  await add(entry.head, (node) => {
+    const material = node.getMesh().listPrimitives()[0].getMaterial()?.getName() ?? '';
+    if (/Eye/i.test(material)) return 'eyes';
+    if (/Hair/i.test(material)) return 'eyebrows';
+    return 'head';
+  });
+  for (const [name, rel] of Object.entries(entry.parts)) await add(rel, () => name);
+  for (const [name, rel] of Object.entries(HAIRSTYLES)) await add(rel, () => name);
+
+  await doc.transform(prune({ keepLeaves: true }), dedup(), unpartition());
+  await shrink(doc, TEXTURE_SIZE.character);
+  const [w, h, d] = size(getBounds(root.listScenes()[0]));
+  const bytes = await write(doc, `characters/${key}.glb`, { whole: true });
+  return { file: `characters/${key}.glb`, height: h, width: w, depth: d, meshes, bytes };
+}
+
+/** Every name in quotes in the client's code: a clip named nowhere is never played, so isn't shipped. */
+function clipsInUse() {
+  const names = new Set();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (path.endsWith('.js')) for (const [, name] of readFileSync(path, 'utf8').matchAll(/["'`]([A-Za-z0-9_-]+)["'`]/g)) names.add(name);
+    }
+  };
+  walk(SRC);
+  return names;
+}
+
+/** The clips on a bare skeleton: rotations only, and the pelvis's position (sitting lowers it). */
+async function importAnims(rel) {
+  const doc = await load(rel);
+  const root = doc.getRoot();
+  for (const node of root.listNodes()) node.setMesh(null).setSkin(null);
+  const used = clipsInUse();
+  for (const clip of root.listAnimations()) {
+    if (!used.has(clip.getName())) {
+      // Its samplers too, or their keyframes stay behind (prune keeps anything still pointed at).
+      for (const sampler of clip.listSamplers()) sampler.dispose();
+      clip.dispose();
+      continue;
+    }
+    for (const channel of clip.listChannels()) {
+      const path = channel.getTargetPath();
+      const bone = channel.getTargetNode()?.getName();
+      if (path === 'rotation' || (path === 'translation' && bone === 'pelvis')) continue;
+      channel.getSampler().dispose();
+      channel.dispose();
+    }
+  }
+  for (const skin of root.listSkins()) skin.dispose();
+  await doc.transform(prune({ keepLeaves: true }), resample(), dedup(), unpartition());
+  const clips = {};
+  for (const clip of root.listAnimations()) {
+    const times = clip.listSamplers().map(s => s.getInput().getMax([])[0]);
+    clips[clip.getName()] = { seconds: round(Math.max(...times)) };
+  }
+  const bytes = await write(doc, 'anims/ual.glb');
+  return { file: 'anims/ual.glb', clips, bytes };
+}
+
+/** Many static pieces in one .glb, each a root node named by its key. */
+async function importGroup(name, list) {
+  const group = new Document();
+  group.createBuffer();
+  const scene = group.createScene(name);
+  group.getRoot().setDefaultScene(scene);
+  const pieces = {};
+  for (const [key, rel] of Object.entries(list)) {
+    const doc = await load(rel);
+    const source = doc.getRoot().listScenes()[0];
+    pieces[key] = { size: size(getBounds(source)) };
+    const copy = mergeDocuments(group, doc).get(source);
+    const node = group.createNode(key);
+    for (const child of copy.listChildren()) node.addChild(child);
+    scene.addChild(node);
+    copy.dispose();
+  }
+  await group.transform(unpartition(), dedup(), prune({ keepLeaves: true }));
+  await shrink(group, TEXTURE_SIZE.scene);
+  const bytes = await write(group, `${name}.glb`);
+  return { file: `${name}.glb`, pieces, bytes };
+}
+
+async function importOutfitTextures() {
+  const out = {};
+  mkdirSync(join(OUT, 'textures'), { recursive: true });
+  for (const [outfit, files] of Object.entries(OUTFIT_TEXTURES)) {
+    out[outfit] = [];
+    for (const [i, rel] of files.entries()) {
+      const file = `textures/${outfit}-${i}.webp`;
+      const bytes = await sharp(join(RAW, rel)).resize(TEXTURE_SIZE.character, TEXTURE_SIZE.character).webp({ quality: 82 }).toBuffer();
+      writeFileSync(join(OUT, file), bytes);
+      out[outfit].push({ file, bytes: bytes.byteLength });
+    }
+  }
+  return out;
+}
+
+if (!existsSync(RAW)) throw new Error(`No ${RAW}: download the packs there (docs/assets.md)`);
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT, { recursive: true });
+
+const manifest = { characters: {}, outfits: {}, tints: {} };
+for (const [key, entry] of Object.entries(BODIES)) {
+  console.log(`body ${key}`);
+  manifest.characters[key] = await buildBody(key, entry);
+}
+manifest.outfits = await importOutfitTextures();
+// The pictures' own colours, which the client divides out before tinting (render/avatarModel.js).
+manifest.tints = {
+  skin: await meanColour(findPicture(BODIES.male.head.split('/')[0], 'T_Superhero_Male_Dark.png')),
+  hair: await meanColour(findPicture(BODIES.male.head.split('/')[0], 'T_Hair_1_BaseColor.png')),
+};
+console.log('anims');
+manifest.anims = await importAnims(ANIMS);
+for (const [name, list] of Object.entries({ props: PROP_PIECES, village: VILLAGE_PIECES, nature: NATURE_PIECES })) {
+  console.log(name);
+  manifest[name] = await importGroup(name, list);
+}
+writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+const total = (o) => Object.values(o).reduce((n, v) => n + (typeof v === 'object' && v ? (v.bytes ?? total(v)) : 0), 0);
+console.log(`models: ${(total(manifest) / 1e6).toFixed(2)} MB`);

@@ -1,0 +1,177 @@
+# Deploy — runs on every push to main (a merged PR) and by hand.
+#
+# checks  — lint, tests and builds (checks.yml)
+# infra   — deploys infra/main.bicep into the resource group
+# server  — zips server/ (with production dependencies) and shared/, deploys to App Service
+# client  — builds against the server URL, uploads to the Static Web App
+# smoke   — /health, the client page and its models, and a real WebSocket ping
+#
+# Until the one-time Azure setup is done (AZURE_CREDENTIALS secret and
+# AZURE_RESOURCE_GROUP variable, docs/deployment.md), only the checks run and
+# every deploy job is skipped.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never run two deploys at once, and never cancel one halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit
+
+  infra:
+    name: Infra — deploy Bicep
+    needs: checks
+    if: vars.AZURE_RESOURCE_GROUP != ''
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      client-url: ${{ steps.deploy.outputs.client-url }}
+      server-url: ${{ steps.deploy.outputs.server-url }}
+      static-web-app: ${{ steps.deploy.outputs.static-web-app }}
+      web-app: ${{ steps.deploy.outputs.web-app }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy Bicep
+        id: deploy
+        run: |
+          outputs=$(az deployment group create \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --name "avatar-poker-${{ github.run_number }}" \
+            --template-file infra/main.bicep \
+            --parameters infra/main.bicepparam \
+            --query properties.outputs --output json)
+          out() { jq -r ".$1.value" <<< "$outputs"; }
+          {
+            echo "client-url=$(out clientUrl)"
+            echo "server-url=$(out serverUrl)"
+            echo "static-web-app=$(out staticWebAppName)"
+            echo "web-app=$(out webAppName)"
+          } >> "$GITHUB_OUTPUT"
+
+  server:
+    name: Server — deploy
+    needs: infra
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ needs.infra.outputs.server-url }}/health
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install production dependencies
+        run: npm ci --omit=dev
+        working-directory: server
+
+      # server/ imports ../shared, so both go in the zip; App Service runs
+      # `node server/index.js` from the zip root (infra/modules/appService.bicep).
+      - name: Package
+        run: zip -qr server.zip server shared -x 'server/test/*' 'shared/test/*'
+
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ needs.infra.outputs.web-app }}
+          package: server.zip
+
+  client:
+    name: Client — deploy
+    needs: infra
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ needs.infra.outputs.client-url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: client
+
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Build
+        run: npm run build
+        working-directory: client
+        env:
+          VITE_SERVER_URL: ${{ needs.infra.outputs.server-url }}
+
+      - name: Get the Static Web App deploy token
+        id: swa
+        run: |
+          token=$(az staticwebapp secrets list \
+            --name "${{ needs.infra.outputs.static-web-app }}" \
+            --query properties.apiKey --output tsv)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.swa.outputs.token }}
+          action: upload
+          app_location: client/dist
+          skip_app_build: true
+          skip_api_build: true
+
+  smoke:
+    name: Smoke test
+    needs: [infra, server, client]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: client
+
+      # The server can take a minute to restart after a deploy.
+      - name: Wait for the server
+        run: curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors "${{ needs.infra.outputs.server-url }}/health"
+
+      - name: Smoke test
+        run: npm run smoke -- "${{ needs.infra.outputs.server-url }}" "${{ needs.infra.outputs.client-url }}"
+        working-directory: client
+

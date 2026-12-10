@@ -1,0 +1,24 @@
+{
+  "name": "avatar-planning-poker-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3200",
+    "build": "vite build && node scripts/copy-swa-config.js",
+    "preview": "vite preview --port 3200",
+    "test": "node --test test/*.test.js",
+    "smoke": "node scripts/smoke.js",
+    "import-assets": "node scripts/import-assets.js"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "sharp": "^0.35.6",
+    "vite": "^8.3.8"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "avatar-planning-poker-shared",
+  "private": true,
+  "type": "module",
+  "description": "Pure code used by both the server and the client: protocol, decks, avatars, limits. No dependencies, no Node-only or browser-only APIs.",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

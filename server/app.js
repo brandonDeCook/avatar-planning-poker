@@ -1,0 +1,178 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import express from 'express';
+import { createServer } from 'node:http';
+import { Server } from 'socket.io';
+import { EMOTES } from '../shared/constants.js';
+import { EVENTS, PROTOCOL_VERSION } from '../shared/protocol.js';
+import { createLobby } from './lobby.js';
+
+// Builds the HTTP + Socket.IO server without listening, so tests can start it
+// on a free port. Transport only: payloads are rate-limited here and handed to
+// the lobby and its rooms (lobby.js, room.js), which check them. Whenever a
+// room changes, everyone in it gets their own view of it (room.view): one
+// player's card is never sent to another before the reveal.
+
+/** The biggest message a client may send (bytes): an avatar and a name fit easily. */
+const MAX_MESSAGE_BYTES = 4096;
+/**
+ * Messages a socket may send: `rate` a second on average, bursts up to `burst`.
+ * Anything over is dropped; a socket that keeps flooding is cut off.
+ */
+const LIMITS = {
+  [EVENTS.VOTE]: { rate: 4, burst: 8 },
+  [EVENTS.EMOTE]: { rate: 2, burst: 5 },
+  other: { rate: 3, burst: 8 },
+};
+const MAX_DROPPED = 100;
+
+/** Token buckets per kind of message; `allow(kind, now)` says whether one more fits. */
+export function rateLimiter(limits = LIMITS) {
+  const buckets = new Map();
+  return {
+    dropped: 0,
+    allow(kind, now) {
+      const { rate, burst } = limits[kind] ?? limits.other;
+      const b = buckets.get(kind) ?? { tokens: burst, at: now };
+      b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 1000) * rate);
+      b.at = now;
+      buckets.set(kind, b);
+      if (b.tokens < 1) {
+        this.dropped++;
+        return false;
+      }
+      b.tokens--;
+      return true;
+    },
+  };
+}
+
+export function createPokerServer({ clientOrigins, now = () => Date.now(), sweepMs = 1000 }) {
+  const app = express();
+  const httpServer = createServer(app);
+  const io = new Server(httpServer, { cors: { origin: clientOrigins }, maxHttpBufferSize: MAX_MESSAGE_BYTES });
+  const lobby = createLobby({ pick: n => randomInt(n), makeToken: () => randomUUID() });
+  /** socket.id → { room, id } */
+  const seats = new Map();
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, protocol: PROTOCOL_VERSION, connections: io.engine.clientsCount, rooms: lobby.rooms.size, players: lobby.players() });
+  });
+
+  /** Sends everyone connected in `room` their own view of it. */
+  function broadcast(room) {
+    for (const [sid, at] of seats) {
+      if (at.room === room) io.to(sid).emit(EVENTS.STATE, room.view(at.id));
+    }
+  }
+
+  function sit(socket, room, id) {
+    seats.set(socket.id, { room, id });
+    socket.join(room.code);
+    broadcast(room);
+  }
+
+  function unsit(socket) {
+    const at = seats.get(socket.id);
+    if (!at) return null;
+    seats.delete(socket.id);
+    socket.leave(at.room.code);
+    return at;
+  }
+
+  io.on('connection', (socket) => {
+    const limiter = rateLimiter();
+    /** Handle `event` with `fn(payload)`, dropping messages over the rate limit. */
+    const on = (event, fn) => socket.on(event, (payload) => {
+      if (!limiter.allow(event, performance.now())) {
+        if (limiter.dropped > MAX_DROPPED) socket.disconnect(true);
+        return;
+      }
+      fn(payload && typeof payload === 'object' ? payload : {});
+    });
+    const fail = reason => socket.emit(EVENTS.ERROR, { reason });
+    /** Runs a room action for this socket's seat; a change goes to the whole room. */
+    const act = (fn) => {
+      const at = seats.get(socket.id);
+      if (!at) return fail('no-seat');
+      const result = fn(at.room, at.id);
+      if (result === true) broadcast(at.room);
+      else if (typeof result === 'string') fail(result);
+    };
+
+    socket.emit(EVENTS.HELLO, { protocol: PROTOCOL_VERSION });
+
+    on(EVENTS.CREATE, (p) => {
+      if (seats.has(socket.id)) return fail('bad-request');
+      const id = randomUUID();
+      const { room, error } = lobby.create(id, p);
+      if (error) return fail(error);
+      sit(socket, room, id);
+    });
+
+    on(EVENTS.JOIN, (p) => {
+      if (seats.has(socket.id)) return fail('bad-request');
+      const id = randomUUID();
+      const { room, error } = lobby.join(id, p);
+      if (error) return fail(error);
+      sit(socket, room, id);
+    });
+
+    on(EVENTS.REJOIN, ({ token }) => {
+      if (seats.has(socket.id)) return fail('bad-request');
+      const { room, id, error } = lobby.rejoin(token);
+      if (error) return fail(error);
+      // The same seat open in another tab: that tab loses it.
+      for (const [sid, at] of seats) {
+        if (at.room === room && at.id === id) {
+          seats.delete(sid);
+          io.sockets.sockets.get(sid)?.leave(room.code);
+        }
+      }
+      sit(socket, room, id);
+    });
+
+    on(EVENTS.LEAVE, () => {
+      const at = unsit(socket);
+      if (at && lobby.leave(at.room, at.id, now())) broadcast(at.room);
+    });
+
+    on(EVENTS.PROFILE, p => act((room, id) => room.profile(id, p)));
+    on(EVENTS.VOTE, ({ card }) => act((room, id) => room.vote(id, card === null ? null : String(card))));
+    on(EVENTS.REVEAL, () => act((room, id) => room.reveal(id)));
+    on(EVENTS.RESET, ({ story }) => act((room, id) => room.reset(id, story)));
+    on(EVENTS.STORY, ({ story }) => act((room, id) => room.story(id, story)));
+    on(EVENTS.SETTINGS, p => act((room, id) => room.configure(id, { deck: p.deck, scene: p.scene })));
+
+    on(EVENTS.EMOTE, ({ emote }) => {
+      const at = seats.get(socket.id);
+      if (!at || !EMOTES.includes(emote)) return;
+      io.to(at.room.code).emit(EVENTS.EMOTE, { from: at.id, emote });
+    });
+
+    socket.on('disconnect', () => {
+      const at = unsit(socket);
+      if (at && lobby.drop(at.room, at.id, now())) broadcast(at.room);
+    });
+  });
+
+  // Dropped seats expire and empty rooms close (lobby.tick).
+  const sweep = setInterval(() => {
+    for (const room of lobby.tick(now())) broadcast(room);
+  }, sweepMs);
+  sweep.unref();
+
+  return {
+    app,
+    io,
+    lobby,
+    listen(port) {
+      return new Promise((resolve) => {
+        httpServer.listen(port, () => resolve(httpServer.address().port));
+      });
+    },
+    close() {
+      clearInterval(sweep);
+      return new Promise(resolve => io.close(() => resolve()));
+    },
+  };
+}

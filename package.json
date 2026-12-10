@@ -1,0 +1,15 @@
+{
+  "name": "avatar-planning-poker",
+  "private": true,
+  "type": "module",
+  "description": "Lint and test runner for the whole repo. Each package (client, server, shared) has its own package.json.",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "npm test --prefix shared && npm test --prefix server && npm test --prefix client"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.14.0",
+    "globals": "^17.14.0"
+  }
+}

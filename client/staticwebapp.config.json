@@ -1,0 +1,9 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": ["/models/*", "/assets/*", "/*.css", "/*.js", "/*.json", "/*.ico"]
+  },
+  "mimeTypes": {
+    ".glb": "model/gltf-binary"
+  }
+}
