@@ -33,12 +33,17 @@ function setRoomInUrl(code) {
 }
 
 const conn = createConnection(serverUrl(window.location.href), {
+  room: params.get('room'),
   onState(state) {
     if (!state.you) return;
     if (inRoom && previousState?.code === state.code && previousState.round.number === state.round.number) {
-      if (state.round.revealed && !previousState.round.revealed) {
+      const revealed = state.round.phase === 'revealed';
+      if (revealed && previousState.round.phase !== 'revealed') {
         audio.play(state.round.summary?.celebrate ? 'consensus' : 'reveal');
-      } else if (!state.round.revealed && state.players.some(p => {
+      } else if (state.round.phase === 'voting' && previousState.round.phase === 'waiting') {
+        // The story goes up: the paper's magic, with a chime.
+        audio.play('story');
+      } else if (!revealed && state.players.some(p => {
         const before = previousState.players.find(old => old.id === p.id);
         return before && (before.voted !== p.voted || before.card !== p.card);
       })) audio.play('card');
@@ -92,6 +97,7 @@ const hud = createHud(document.getElementById('hud'), {
   audio,
   actions: conn,
   debug: params.has('debug'),
+  onMagic: on => view.setMagic(on),
   onView(thirdPerson) {
     view.setThirdPerson(thirdPerson);
   },
@@ -105,7 +111,7 @@ const hud = createHud(document.getElementById('hud'), {
     setRoomInUrl(null);
     title.setCode('');
     title.show();
-    view.setState({ scene: 'tavern', players: [], round: { revealed: false }, you: null });
+    view.setState({ scene: 'tavern', players: [], round: { phase: 'waiting' }, you: null });
   },
 });
 hud.hide();

@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { MAX_SEATS } from '../../../shared/constants.js';
-import { candleFlame, fireflies, sparks } from './effects.js';
+import { birds, candleFlame, fireflies, moths, nightSky, sparks } from './effects.js';
 import { piece } from './models.js';
 import { TABLE, seatPlace } from './seats.js';
+import { createWaitress } from './waitress.js';
 
 // The two places a room meets in (the user's picks, 2026-12-10): a tavern at
 // night and a clearing in the woods at the end of the day. Each is built from
 // the kits round the same table and 12 seats (seats.js), and brings its own
 // light: `buildScene(id, models)` → { group, sky, fog, sunColor, sun, hemi,
-// ground, seat: { piece, scale, lift }, tick(dt, time) }.
+// ground, seat: { piece, scale, lift }, tick(dt, time, seats), dispose() },
+// `seats` being a Set of the seats taken (the waitress serves them).
 //
 // Pieces are placed by their bounds (put()), not their origins, which differ
 // from kit to kit.
@@ -86,13 +88,14 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _scale = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 
-/** A flame on top of candle piece `p` (at its bounds' top), added to `life` to flicker. */
+/** A flame on top of candle piece `p` (at its bounds' top), added to `life` to flicker; returns where it is. */
 function light(group, life, p) {
   box.setFromObject(p);
   box.getCenter(centre);
   const f = candleFlame(new THREE.Vector3(centre.x, box.max.y + 0.035, centre.z));
   group.add(f);
   life.push(f);
+  return f.position;
 }
 
 /** Wood planks for the table top, drawn once. */
@@ -176,7 +179,8 @@ function flame(scale = 1, power = 1) {
 /** Every light in the tavern at this much (the user's call, 2026-12-10: 15 % darker). */
 const TAVERN_LIGHT = 0.85;
 
-function tavern(group, kits) {
+function tavern(group, models) {
+  const { kits } = models;
   const { props, village } = kits;
   /** Effects that move: each has userData.tick. */
   const life = [];
@@ -267,17 +271,29 @@ function tavern(group, kits) {
   candle.position.set(0, TABLE.height + 0.6, 0);
   group.add(over, candle);
 
+  // Night outside the windows (the user's call, 2026-12-10: stars), and the waitress.
+  const night = nightSky();
+  group.add(night);
+  life.push(night);
+  const waitress = createWaitress(models, { bar: { x: -W + 1.0, z: 0.75, facing: -Math.PI / 2, top: 1.0 } });
+  group.add(waitress.group);
+
   return {
-    sky: '#0c1424',
+    sky: '#22325a',
+    skyTop: '#060b1a',
     fog: null,
     sun: { color: '#ffe6c8', intensity: 0.8 * TAVERN_LIGHT, position: [1.5, 8, 2] },
     hemi: { sky: '#ffe2c0', ground: '#3a2a1e', intensity: 0.6 * TAVERN_LIGHT },
     seat: { name: 'Chair_1', scale: 1, lift: 0 },
-    tick(dt, time) {
+    tick(dt, time, seats) {
       hearth.userData.tick(time);
       for (const l of life) l.userData.tick(dt, time);
+      waitress.tick(dt, seats);
       over.intensity = (20 + Math.sin(time * 2.1) * 0.8) * TAVERN_LIGHT;
       candle.intensity = (3 + Math.sin(time * 13) * 0.4 + Math.sin(time * 29) * 0.3) * TAVERN_LIGHT;
+    },
+    dispose() {
+      waitress.dispose();
     },
   };
 }
@@ -285,7 +301,8 @@ function tavern(group, kits) {
 /** The woods: how many trees between these distances (metres, stretched 1.2× along the table), and how many plants. */
 const FOREST = { trees: 170, inner: 10.5, outer: 34, undergrowth: 220 };
 
-function outside(group, kits) {
+function outside(group, models) {
+  const { kits } = models;
   const { nature, props } = kits;
   const life = [];
   const rand = random(11);
@@ -354,14 +371,25 @@ function outside(group, kits) {
   put(group, props, 'Bucket_Wooden_1', { x: fx - 1.4, z: 0.2 });
 
   // Candles on the table to see the cards by (the user's call, 2026-12-10), where the tavern has them.
-  light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height }));
-  light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI }));
+  const flames = [
+    light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height })),
+    light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI })),
+  ];
   const candle = new THREE.PointLight('#ffb35c', 5, 5, 1.5);
   candle.position.set(0, TABLE.height + 0.6, 0);
   group.add(candle);
   put(group, props, 'Mug', { x: 0.45, z: -0.55, y: TABLE.height, turn: 2 });
   put(group, props, 'FarmCrate_Apple', { x: -1.6, z: 0.5, y: TABLE.height, scale: 0.6, turn: 0.5 });
   put(group, props, 'Scroll_1', { x: 1.6, z: -0.5, y: TABLE.height, turn: 0.8 });
+
+  // Bugs and birds (the user's call, 2026-12-10): moths round the candles and the fire, a flock going over now and then.
+  const bugs = moths([
+    ...flames.map(at => ({ at, count: 3, radius: 0.3 })),
+    { at: new THREE.Vector3(fx, 0.9, -1.5), count: 9, radius: 1.1 },
+  ]);
+  const flock = birds();
+  group.add(bugs, flock);
+  life.push(bugs, flock);
 
   // Late: the sun's down, the last of it on the horizon, moonlight from above.
   return {
@@ -395,7 +423,7 @@ function skyDome(horizon, top) {
 export function buildScene(id, models) {
   const group = new THREE.Group();
   group.add(buildTable());
-  const look = (id === 'outside' ? outside : tavern)(group, models.kits);
+  const look = (id === 'outside' ? outside : tavern)(group, models);
   if (look.skyTop) group.add(skyDome(look.sky, look.skyTop));
   // A chair (or stool) at every seat, pushed back under its sitter (avatarModel's seated hips sit 0.33 m back).
   for (let s = 0; s < MAX_SEATS; s++) {

@@ -5,6 +5,7 @@
 //                           mesh named by its key (head, hair-long, ranger-body, ...)
 //   textures/<outfit>-<n>.webp   the outfits' other colours
 //   anims/ual.glb           the clips the client names, on a bare skeleton
+//   anims/mixamo.glb        the user's Mixamo clips, moved onto that skeleton (retarget.js)
 //   props.glb, village.glb, nature.glb   static pieces, each a root node named by its key
 //   manifest.json           keys, sizes, clips; the client and tests read it
 //
@@ -16,7 +17,8 @@
 // download), colour pictures shrunk and stored as WebP, meshes quantized.
 // The output is committed, so builds need nothing outside git.
 //
-// Usage: npm run import-assets [-- <art/raw folder>]
+// Usage: npm run import-assets [-- <art/raw folder>] [--mixamo]
+// (--mixamo: only the Mixamo clips again, into the models already there)
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -25,11 +27,17 @@ import { Document, NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { compactPrimitive, dedup, mergeDocuments, prune, quantize, resample, textureCompress, unpartition } from '@gltf-transform/functions';
 import sharp from 'sharp';
-import { ANIMS, BODIES, HAIRSTYLES, NATURE_PIECES, OUTFIT_TEXTURES, PROP_PIECES, VILLAGE_PIECES } from './asset-list.js';
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { retarget } from './retarget.js';
+import { ANIMS, BODIES, MIXAMO, HAIRSTYLES, NATURE_PIECES, OUTFIT_TEXTURES, PROP_PIECES, VILLAGE_PIECES } from './asset-list.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
-const RAW = resolve(process.argv[2] ?? join(REPO, 'art', 'raw'));
+const ARGS = process.argv.slice(2);
+const RAW = resolve(ARGS.find(a => !a.startsWith('--')) ?? join(REPO, 'art', 'raw'));
+const ONLY_MIXAMO = ARGS.includes('--mixamo');
 const OUT = resolve(HERE, '..', 'public', 'models');
 const SRC = resolve(HERE, '..', 'src');
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -281,6 +289,118 @@ async function importAnims(rel) {
   return { file: 'anims/ual.glb', clips, bytes };
 }
 
+/** The bones a seated body's legs hang from: a standing clip (`upper`) gets these from Sit_Idle. */
+const LOWER = /^(pelvis|thigh|calf|foot|ball)/;
+/** Bones at the tips: nothing hangs off them, so their turns move nothing. */
+const LEAF = /_leaf_/;
+const arrayBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+
+/** `clip` from `from` seconds to `to`, starting at 0. */
+function trim(clip, from = 0, to = clip.duration) {
+  for (const track of clip.tracks) {
+    const size = track.getValueSize();
+    const first = Math.max(0, track.times.findIndex(t => t >= from));
+    const end = track.times.findLastIndex(t => t <= to) + 1;
+    track.times = track.times.slice(first, end).map(t => t - from);
+    track.values = track.values.slice(first * size, end * size);
+  }
+  clip.duration = Math.min(to, clip.duration) - from;
+  return clip;
+}
+
+/**
+ * The user's Mixamo clips (asset-list.js MIXAMO) on our skeleton. Each starts
+ * with its pelvis where our own sitting clip has it (Mixamo's chairs differ a
+ * little in height, and don't push the hips back onto the seat), and moves
+ * from there.
+ */
+async function importMixamo(list) {
+  const ual = await new Promise((done, fail) => new GLTFLoader().parse(arrayBuffer(readFileSync(join(OUT, 'anims/ual.glb'))), '', done, fail));
+  const target = ual.scene;
+  const seat = ual.animations.find(c => c.name === 'Sitting_Idle_Loop').tracks.find(t => t.name === 'pelvis.position').values.slice(0, 3);
+  const made = new Map();
+  for (const [name, { file, from, to, upper = false }] of Object.entries(list)) {
+    const path = join(RAW, file);
+    if (!existsSync(path)) throw new Error(`Missing ${file}: put the Mixamo downloads in ${join(RAW, 'mixamo')} (docs/assets.md)`);
+    const source = new FBXLoader().parse(arrayBuffer(readFileSync(path)), '');
+    const clip = trim(retarget({ source, clip: source.animations[0], target, name }), from, to);
+    const track = n => clip.tracks.find(t => t.name === n);
+    clip.tracks = clip.tracks.filter(t => !LEAF.test(t.name));
+    const moved = track('pelvis.position').values;
+    const shift = [0, 1, 2].map(i => seat[i] - moved[i]);
+    for (let i = 0; i < moved.length; i++) moved[i] += shift[i % 3];
+    // Facing the table, as Sit_Idle does: the drink walks in and turns round to sit down. (Up is the pelvis's parent's z.)
+    const idle = made.get('Sit_Idle');
+    if (idle) {
+      const turns = track('pelvis.quaternion').values;
+      const want = new THREE.Quaternion().fromArray(idle.tracks.find(t => t.name === 'pelvis.quaternion').values);
+      const off = want.multiply(new THREE.Quaternion().fromArray(turns).invert());
+      const yaw = new THREE.Quaternion(0, 0, off.z, off.w).normalize();
+      const q = new THREE.Quaternion();
+      const p = new THREE.Vector3();
+      const at = new THREE.Vector3().fromArray(seat);
+      for (let k = 0; k < turns.length / 4; k++) {
+        yaw.clone().multiply(q.fromArray(turns, k * 4)).toArray(turns, k * 4);
+        p.fromArray(moved, k * 3).sub(at).applyQuaternion(yaw).add(at).toArray(moved, k * 3);
+      }
+    }
+    if (upper) {
+      // Waist up from the clip, upright as it stands; the legs (and the hips' tilt) from sitting.
+      const base = made.get('Sit_Idle');
+      const sitting = new THREE.Quaternion().fromArray(base.tracks.find(t => t.name === 'pelvis.quaternion').values);
+      const pelvis = track('pelvis.quaternion');
+      const spine = track('spine_01.quaternion');
+      const q = new THREE.Quaternion();
+      for (let k = 0; k < spine.times.length; k++) {
+        q.fromArray(pelvis.values, k * 4).multiply(new THREE.Quaternion().fromArray(spine.values, k * 4));
+        sitting.clone().invert().multiply(q).toArray(spine.values, k * 4);
+      }
+      clip.tracks = clip.tracks.filter(t => !LOWER.test(t.name));
+      for (const still of base.tracks.filter(t => LOWER.test(t.name))) {
+        const size = still.getValueSize();
+        clip.tracks.push(new still.constructor(still.name, [0, clip.duration], [...still.values.slice(0, size), ...still.values.slice(0, size)]));
+      }
+    }
+    made.set(name, clip);
+  }
+
+  // A bare node per bone, and each clip's tracks on them.
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const scene = doc.createScene('mixamo');
+  doc.getRoot().setDefaultScene(scene);
+  const nodes = new Map();
+  const node = (bone) => {
+    if (!nodes.has(bone)) {
+      nodes.set(bone, doc.createNode(bone));
+      scene.addChild(nodes.get(bone));
+    }
+    return nodes.get(bone);
+  };
+  for (const clip of made.values()) {
+    const animation = doc.createAnimation(clip.name);
+    for (const t of clip.tracks) {
+      const [bone, property] = t.name.split('.');
+      const turn = property === 'quaternion';
+      // Turns as normalized 16-bit numbers (glTF allows it for rotations): half the size, and no one can see the difference.
+      const output = doc.createAccessor().setType(turn ? 'VEC4' : 'VEC3').setBuffer(buffer)
+        .setArray(turn ? Int16Array.from(t.values, v => Math.round(Math.max(-1, Math.min(1, v)) * 32767)) : new Float32Array(t.values))
+        .setNormalized(turn);
+      const sampler = doc.createAnimationSampler()
+        .setInput(doc.createAccessor().setType('SCALAR').setArray(new Float32Array(t.times)).setBuffer(buffer))
+        .setOutput(output)
+        .setInterpolation('LINEAR');
+      animation.addSampler(sampler).addChannel(doc.createAnimationChannel()
+        .setTargetNode(node(bone)).setTargetPath(property === 'quaternion' ? 'rotation' : 'translation').setSampler(sampler));
+    }
+  }
+  await doc.transform(resample(), dedup(), prune({ keepLeaves: true }));
+  const bytes = await io.writeBinary(doc);
+  writeFileSync(join(OUT, 'anims/mixamo.glb'), bytes);
+  const clips = Object.fromEntries([...made.values()].map(c => [c.name, { seconds: round(c.duration) }]));
+  return { file: 'anims/mixamo.glb', clips, bytes: bytes.byteLength };
+}
+
 /** Many static pieces in one .glb, each a root node named by its key. */
 async function importGroup(name, list) {
   const group = new Document();
@@ -322,6 +442,13 @@ async function importOutfitTextures() {
 }
 
 if (!existsSync(RAW)) throw new Error(`No ${RAW}: download the packs there (docs/assets.md)`);
+if (ONLY_MIXAMO) {
+  const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
+  manifest.mixamo = await importMixamo(MIXAMO);
+  writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`mixamo: ${Object.keys(manifest.mixamo.clips).length} clips, ${(manifest.mixamo.bytes / 1e3).toFixed(0)} kB`);
+  process.exit(0);
+}
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
@@ -338,6 +465,8 @@ manifest.tints = {
 };
 console.log('anims');
 manifest.anims = await importAnims(ANIMS);
+console.log('mixamo');
+manifest.mixamo = await importMixamo(MIXAMO);
 for (const [name, list] of Object.entries({ props: PROP_PIECES, village: VILLAGE_PIECES, nature: NATURE_PIECES })) {
   console.log(name);
   manifest[name] = await importGroup(name, list);

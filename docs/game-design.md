@@ -25,6 +25,38 @@ down, then turning them over together. You see it through your own eyes.
   them. You see your own hand holding yours and putting it down. Phones keep
   their shadows. Outdoors is **later, after sunset** (darker, moonlit,
   candles on the table) in **thick woods**; the tavern **15 % darker**.
+- 2026-12-10 (after M4): **at most 10 people** in a room. **The host runs
+  each round**: starts it by writing the story on the paper (only the host
+  writes), a **magic effect** on the paper tells everyone to tap it and
+  read; the team talks it over on their own call and picks cards, which
+  makes them **ready** (a green check by their name); the host reveals,
+  then **picks the estimate**, and the next story starts the same way.
+  (Revealed cards were face down for a moment; the user then asked for them
+  **face up** so people can see them.)
+- 2026-12-10 (M4.6): **livelier scenes**. The tavern has a **waitress**
+  and **stars** out of its windows; outdoors has **bugs** and **birds**
+  flying over now and then (below).
+
+## The scenes
+
+Scenery only: every screen runs its own, nothing goes through the server
+(client/src/render/scenes.js, effects.js, waitress.js).
+
+- **The tavern's waitress** waits at the bar, then takes a beer to someone
+  at the table who hasn't got one, or clears a mug that's been there 70–150
+  s (or whose drinker left) and takes it back to fill again; 5–14 s at the
+  bar between rounds. She walks a ring well behind the chairs (0.82 m/s, the
+  walk clip's stride), steps into the gap beside the chair, and reaches over
+  (the library's PickUp_Table, left hand). One beer a seat.
+- **Out of the tavern's windows**: a night sky with 2,400 twinkling stars
+  (more of them low down, where the windows look), a moon low in the north,
+  and a dark line of treetops. One ring of canvas silhouettes, not trees:
+  a few draw calls in all.
+- **Outdoors**: moths flutter round the table's two candles (3 each) and
+  the campfire (9), and every 14–40 s a flock of 1–7 birds flies across
+  overhead in a loose V, flapping and gliding, 16–22 m up (above the
+  treetops): half over the clearing (look up), half 25–45 m off to one side,
+  crossing the sky over the trees as you look across the table. Each kind is one instanced mesh (one draw call).
 
 ## Seeing the table
 
@@ -32,10 +64,11 @@ down, then turning them over together. You see it through your own eyes.
   and hands are below you. Watchers stand in a back corner. A **3rd
   person** view (camera up behind your chair) is a debug tool only: its
   button shows in the room's menu with `?debug` (the user's call,
-  2026-12-10). Your card stays flat once laid in either view.
-- Seats fill **opposite first** (front, back, right, left, then the gaps:
-  `SEAT_ORDER` in client/src/render/seats.js), so a small team faces each
-  other instead of sitting elbow to elbow.
+  2026-12-10).
+- **10 places** round the table: four down each long side and one at each
+  end. Seats fill **opposite first** (front, back, the two ends, then the
+  gaps: `SEAT_ORDER` in client/src/render/seats.js), so a small team faces
+  each other instead of sitting elbow to elbow.
 - Voting puts the card **in your avatar's right hand**, its back to everyone
   else (client/src/render/cards.js), **palm facing its holder** (the user's
   call: "facing inwards", like holding a phone; the fingers left as they
@@ -52,13 +85,21 @@ down, then turning them over together. You see it through your own eyes.
   and lays the card face up** in front of them (0.45 s, an arc from hand to
   table); then it **stands up and turns to face you**, bigger the further
   away it is (up to 1.5×), so you can read it from across the table. Your
-  own stays flat in front of you.
+  own stays flat in front of you (in either view). Who said what is in the
+  HUD too (the result panel and the list of who's in).
 - Heads turn to whoever just did something (picked up or put back a card,
   sent an emote) for 2.5 s; otherwise everyone glances at someone, or the
   table, every 2.5–7 s.
-- Name tags over everyone else; emote bubbles over their heads, and they act
-  the emote out (posed by hand on the bones, client/src/render/gestures.js)
-  and talk while the bubble's up.
+- Name tags over everyone else, with a ✅ once they're ready (picked a card);
+  after a reveal with a wide spread, "Low: 3" or "High: 13" on the two to
+  talk it through. Emote bubbles over their heads, and they act
+  the emote out (below).
+- **Sitting** (Mixamo animations, the user's download, 2026-12-10;
+  client/src/render/avatarModel.js): everyone breathes and shifts in their
+  chair (a seated idle), and every 14–32 s someone at rest fidgets: settles
+  in the chair, or has a drink from a mug that appears in their right hand
+  (not while holding a card; it's the same hand). Your own avatar doesn't
+  fidget (it's your view).
 - Phones and small tablets draw cheaper (`?lite`; `?full` overrides): no
   antialiasing, pixel ratio up to 1.5, a 1024 shadow map. Only things near
   the table cast shadows, everywhere.
@@ -78,41 +119,61 @@ down, then turning them over together. You see it through your own eyes.
 
 - Anyone creates a room and gets a 5-character code (no 0/O/1/I/L) and an
   invite link (`?room=CODE`). The creator is the **host** (👑).
-- **12 seats** (`MAX_SEATS`) for voters, plus up to **12 spectators**
-  (`MAX_SPECTATORS`) who watch without voting. If the seats are full, a
-  newcomer watches. Anyone can switch between watching and sitting.
+- **At most 10 people** (`MAX_PEOPLE`, the user's call, 2026-12-10), seated
+  or watching; the 11th is told the room is full. There's a seat for
+  everyone (`MAX_SEATS` = 10), so anyone can switch between watching and
+  sitting. A watcher (a product owner, a manager) can still host.
 - When the host leaves, the person who's been in longest (and is connected)
   hosts. A dropped connection keeps its seat and vote for **120 s**
-  (`REJOIN_SECONDS`); a reload takes it back. An empty room closes after
+  (`REJOIN_SECONDS`); a reload takes it back. An invite link to a different
+  room, opened in the same tab, goes to that room instead (the old seat
+  expires on its own). An empty room closes after
   **15 min** (`EMPTY_ROOM_SECONDS`).
-- The host picks the **deck** and the **scene**. A new deck starts the round
-  again.
+- The host picks the **deck** and the **scene**. A new deck clears the votes.
 
 ## A round
 
-1. Anyone can name the story (up to 120 characters). It's a **sheet of paper
-   in the middle of the table** (the user's call, 2026-12-10;
-   client/src/render/storyPaper.js), turned to read from your chair; tap it
-   to pick it up and read it (and write on it), tap anywhere off it to put
-   it down (or Enter, or Escape). A new story makes it glow for a moment.
-2. Each seated player picks a card. Others see **that** you voted (a face-down
-   card in front of you, ✔ in the list), never **what**, until the reveal. You
-   can change or take back your card until the countdown begins.
-3. **Only the host** reveals (the user's call, 2026-12-10), once at least one
-   card is down; everyone else sees "… · Ada reveals". The cards turn over
-   one after another round the table after a **3-second countdown**. Votes
-   lock as soon as the countdown starts, and other players' values and the
-   result stay private until the server's deadline. **Cancel reveal** (the
-   host's too) clears the votes and starts a new round; changing the deck
-   cancels it too.
-4. The result: how many of each card, the average and median of the numeric
-   cards, the spread, and the card nearest the average (ties go up: between 3
-   and 5 suggests 5). Everyone on the same card is **consensus** (M4
-   celebrates it). `?` and ☕ are counted, never averaged.
-5. **New round** clears the cards (optionally naming the next story).
+The host runs each round (the user's flow, 2026-12-10), and the rounds
+repeat for as many stories as the team has.
 
-Anyone at the table can reveal and start a new round: teams trust each
-other, and a host who's away shouldn't stall the meeting.
+1. **The host writes the story** (up to 120 characters) on a **sheet of
+   paper in the middle of the table** (client/src/render/storyPaper.js),
+   turned to read from your chair. Until then the round waits: the paper
+   says so, the cards can't be played, and the host has a **Write the
+   story** button. Only the host writes; tap the paper (or the button) to
+   pick it up, **Start round** (or Enter, or tapping off it) puts it down
+   with the story on it.
+2. **Magic**: as the story goes up, a burst of gold sparkles swirls up off
+   the paper with a music-box chime, and it glows gold. For everyone who
+   hasn't opened it yet the sparkles keep coming and the HUD says **"A new
+   story! Tap the paper to read it"**. Tapping it opens it to read (tap
+   anywhere off it, Enter or Escape puts it down). The host can reword it
+   later; a reworded story sparkles again.
+3. The team **talks it over on their own call**, then each seated player
+   picks a card, which makes them **ready**: a green ✔ by their name in
+   the list and a ✅ on their name tag. Others see **that** you're ready
+   (a card in your hand), never **what**, until the reveal. You can change or
+   take back your card until the countdown begins.
+4. **Only the host** reveals, once at least one card is down; everyone else
+   sees "… · Ada reveals". After a **3-second countdown** the cards go down
+   face up one after another round the table. Votes lock as soon as the
+   countdown starts, and other players' values and the result stay private
+   until the server's deadline. **Cancel reveal** (the host's) unlocks the
+   votes as they were; changing the deck clears them.
+5. The result, in the HUD: every vote by name, how many of each card, the
+   average and median of the numeric cards, the spread, and the card
+   nearest the average (ties go up: between 3 and 5 suggests 5). Everyone on
+   the same card is **consensus** (confetti). `?` and ☕ are counted, never
+   averaged.
+6. **The host picks the team's estimate** from the deck's cards (the
+   suggested one is highlighted), or **Vote again** (same story, votes
+   cleared), or **Skip story**. The estimate goes into the room's **Stories**
+   list (the last 50, `MAX_HISTORY`; **Copy** gives one story a line, a tab,
+   its estimate, to paste into a tracker) and the next round waits for its
+   story. The host can also skip a story while it's being voted on.
+
+Only the host runs the round so it moves at the pace of the conversation;
+if the host leaves, the person who's been in longest takes over.
 
 ## Decks
 
@@ -125,9 +186,18 @@ other, and a host who's away shouldn't stall the meeting.
 
 ## Reactions
 
-Anyone can send an emote (👋 👍 🤔 😂 🤦 🎉): a bubble over their head for 2.6 s,
+Anyone can send an emote (👋 👍 😂 🤦 🎉; 🤔 dropped by the user, 2026-12-11): a bubble over their head for 2.6 s,
 and their avatar acts it out. Emotes are passed on, never stored, and
 rate-limited (2 a second).
+
+- Acted out by Mixamo clips (the user's download, 2026-12-10), blended in
+  and back to sitting over 0.4 s: 👋 a wave (2.6 s), 👍 a thumbs up, 🤦 a
+  disapproving head shake, 🎉 a seated victory, both arms up. 😂 has
+  no clip: it's posed by hand on the bones (gestures.js), with
+  the avatar talking while the bubble's up. A held card goes wherever the
+  hand does while a clip plays.
+- When everyone agrees, the whole table **applauds** (a seated clap), as
+  the confetti goes up.
 
 - Agreement produces a 4-second confetti burst (up from the middle of the
   table, fluttering down over it, in view from every seat) when at least two connected,
@@ -143,7 +213,7 @@ rate-limited (2 a second).
   gesture); the crumpled ball (12 cm) arcs across in 1.2 s, bounces off the
   target's chest, drops onto the table in front of them and lies there a
   moment. It never changes votes or scores. A brief text notice also identifies the throw.
-- Card draws, countdown, reveal, agreement, paper balls and emotes use the
+- Card draws, a new story (a music-box chime), countdown, reveal, agreement, paper balls and emotes use the
   supplied sound assets. **Mute / Unmute** stops sound immediately and is
   remembered in this browser. Audio starts only after user interaction.
 - **Background sound** for each location (the user's picks, 2026-12-10;

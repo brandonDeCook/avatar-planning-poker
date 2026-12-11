@@ -34,7 +34,7 @@ client/  (Azure Static Web App)            server/  (Azure App Service, one inst
 ## Rendering
 
 - Three.js 0.187, one scene: the environment (render/scenes.js), the table,
-  12 seats, seen in first person from your seat (render/tableView.js).
+  10 seats, seen in first person from your seat (render/tableView.js).
 - Avatars: one .glb per body holds the skeleton and every part (head cut
   from the full body, hairstyles, outfit pieces), each part keeping its own
   bind matrices on the shared bones. An avatar is a SkeletonUtils clone

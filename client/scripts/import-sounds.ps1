@@ -14,9 +14,9 @@ $clips = @{
   'UI/pop_1.wav' = 'wave.wav'
   'UI/pop_3.wav' = 'laugh.wav'
   'Musical Effects/harpsichord_chime_positive.wav' = 'thumbs-up.wav'
-  'Musical Effects/harpsichord_mystery.wav' = 'think.wav'
   'Musical Effects/harpsichord_negative_quick.wav' = 'facepalm.wav'
   'Musical Effects/harpsichord_positive_long.wav' = 'consensus.wav'
+  'Musical Effects/music_box_chime_positive.wav' = 'story.wav'
 }
 $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
 try {

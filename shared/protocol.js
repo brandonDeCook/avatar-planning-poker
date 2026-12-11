@@ -2,7 +2,7 @@
 // (client/src/net/connection.js) can't drift apart. Bump PROTOCOL_VERSION
 // whenever a payload changes shape; the client refuses a server that differs.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const EVENTS = {
   /** server → client on connect: `{ protocol }` */
@@ -19,20 +19,28 @@ export const EVENTS = {
   LEAVE: 'room:leave',
   /** client → server: `{ name?, avatar?, spectator? }`, change yourself mid-session */
   PROFILE: 'room:profile',
-  /** server → client: room view plus serverNow (ms); round.revealAt is null or the countdown deadline. */
+  /**
+   * server → client: room view plus serverNow (ms). round.phase is 'waiting'
+   * (for the host's story), 'voting' or 'revealed'; round.revealAt is null or
+   * the countdown deadline; history lists the stories estimated so far.
+   */
   STATE: 'room:state',
   /** server → client: `{ reason: 'no-room' | 'full' | 'bad-request' | 'no-seat' }` */
   ERROR: 'room:error',
 
-  // Rounds.
+  // Rounds (the host runs them: docs/game-design.md, "A round").
+  /** client → server (host): `{ story }`, write the story; while waiting, that starts the voting */
+  STORY: 'round:story',
   /** client → server: `{ card }` (a card of the room's deck), or `{ card: null }` to take your vote back */
   VOTE: 'round:vote',
-  /** client → server: `{}`, turn every card over */
+  /** client → server (host): `{}`, count down and turn every card over */
   REVEAL: 'round:reveal',
-  /** client → server: `{ story? }`, clear the votes for a new round (optionally naming its story) */
-  RESET: 'round:reset',
-  /** client → server: `{ story }`, rename the story being estimated */
-  STORY: 'round:story',
+  /** client → server (host): `{}`, call the countdown off (the votes stay) */
+  CANCEL: 'round:cancel',
+  /** client → server (host): `{}`, clear the votes and vote on the same story again */
+  REVOTE: 'round:revote',
+  /** client → server (host): `{ card }`, the team's estimate (a deck card, or null to skip the story); the next round waits for its story */
+  ESTIMATE: 'round:estimate',
   /** client → server (host): `{ deck?, scene? }`, between rounds only for the deck */
   SETTINGS: 'room:settings',
 

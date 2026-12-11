@@ -15,6 +15,23 @@ export const TEXTURE_DIRS = [`${UBC}/Base Characters/Textures`, `${OUTFITS}/Text
 export const ANIMS = 'ual/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb';
 
 /**
+ * Mixamo clips the user downloaded (2026-12-10), moved onto our skeleton
+ * (scripts/retarget.js), each named for the client. All seated: `from` and
+ * `to` (s) cut a walk-in or a slow start and a still end; `upper` takes only the waist up, on `Sit_Idle`'s
+ * legs (a standing clip, played in the chair).
+ */
+export const MIXAMO = {
+  Sit_Idle: { file: 'mixamo/Sitting Idle.fbx' },
+  Sit_Shift: { file: 'mixamo/Sitting.fbx' },
+  Sit_Drink: { file: 'mixamo/Sitting Drinking.fbx', from: 4.5 },
+  Sit_Clap: { file: 'mixamo/Sitting Clap.fbx' },
+  Sit_Thumbs_Up: { file: 'mixamo/Sitting Thumbs Up.fbx', from: 0.4 },
+  Sit_Disapprove: { file: 'mixamo/Sitting Disapproval.fbx' },
+  Sit_Victory: { file: 'mixamo/Victory.fbx', from: 0.5, to: 3.6 },
+  Sit_Wave: { file: 'mixamo/Waving.fbx', upper: true },
+};
+
+/**
  * Each body: one skeleton (`skeleton`'s) and every part that fits it, each a
  * mesh named by its key. `head` is cut from a full body: the outfits cover
  * the rest (the pack's readme: "only the head of the model is required").

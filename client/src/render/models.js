@@ -46,10 +46,11 @@ export function loadModels() {
         return g;
       });
     };
-    const [male, female, anims, props, village, nature] = await Promise.all([
+    const [male, female, anims, mixamo, props, village, nature] = await Promise.all([
       gltf(manifest.characters.male.file),
       gltf(manifest.characters.female.file),
       gltf(manifest.anims.file),
+      gltf(manifest.mixamo.file),
       gltf(manifest.props.file),
       gltf(manifest.village.file),
       gltf(manifest.nature.file),
@@ -62,7 +63,7 @@ export function loadModels() {
     return {
       manifest,
       bodies: { male: male.scene, female: female.scene },
-      clips: new Map(anims.animations.map(c => [c.name, c])),
+      clips: new Map([...anims.animations, ...mixamo.animations].map(c => [c.name, c])),
       kits: { props: kit(props), village: kit(village), nature: kit(nature) },
     };
   })();

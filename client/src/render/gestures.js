@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-// Poses made by hand on the bones, laid over whatever clip is playing: the
-// free animation library has sitting idles but no waving, cheering or
-// reaching for a card. Arms are aimed: each bone is pointed along a
+// Poses made by hand on the bones, laid over whatever clip is playing: for
+// what no clip does (reaching for a card, throwing, laughing; the
+// other emotes are Mixamo clips, avatarModel.js EMOTE_CLIPS). Arms are aimed: each bone is pointed along a
 // direction in the avatar's own space (+x its left, +y up, +z forward),
 // turned from the rig's T-pose rest. Heads and backs are nudged: turned
 // about an axis on top of the clip, so a laugh still breathes.
@@ -17,7 +17,6 @@ const v = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
 /** The avatar's right side is -x. */
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
-const Z = new THREE.Vector3(0, 0, 1);
 
 /** The forearm and hand rolled so the palm faces its owner, thumb out (the user's call: "facing inwards", like holding a phone; the T-pose's palm faces down). */
 const GRIP = -2.8;
@@ -60,15 +59,6 @@ export const GESTURES = {
       { bone: 'hand_r', dir: v(0.05, -0.25, 0.97) },
     ],
   },
-  wave: {
-    seconds: 2.4,
-    layers: t => [
-      { bone: 'upperarm_r', dir: v(-0.8, 0.45, 0.25) },
-      { bone: 'lowerarm_r', dir: v(-0.1 + Math.sin(t * 11) * 0.45, 1, 0.15) },
-      { bone: 'hand_r', dir: v(-0.1 + Math.sin(t * 11 - 0.6) * 0.55, 1, 0.2) },
-      { bone: 'Head', axis: Z, angle: 0.12 },
-    ],
-  },
   /** Tossing a paper ball: the arm back and up, then over and forward; it leaves the hand at THROW_RELEASE. */
   throw: {
     seconds: 1,
@@ -84,36 +74,6 @@ export const GESTURES = {
       ];
     },
   },
-  'thumbs-up': {
-    seconds: 2.2,
-    layers: () => [
-      { bone: 'upperarm_r', dir: v(-0.35, -0.25, 0.9) },
-      { bone: 'lowerarm_r', dir: v(0, 0.6, 0.8) },
-      { bone: 'hand_r', dir: v(0, 0.95, 0.3) },
-      { bone: 'Head', axis: X, angle: -0.1 },
-    ],
-  },
-  think: {
-    seconds: 2.6,
-    layers: t => [
-      { bone: 'upperarm_r', dir: v(-0.2, -0.7, 0.68) },
-      { bone: 'lowerarm_r', dir: v(0.5, 0.82, 0.3) },
-      { bone: 'hand_r', dir: v(0.35, 0.9, 0.25) },
-      { bone: 'Head', axis: Z, angle: -0.18 },
-      { bone: 'Head', axis: Y, angle: 0.25 + Math.sin(t * 2) * 0.08 },
-      { bone: 'Head', axis: X, angle: -0.12 },
-    ],
-  },
-  facepalm: {
-    seconds: 2.4,
-    layers: () => [
-      { bone: 'upperarm_r', dir: v(-0.1, -0.35, 0.93) },
-      { bone: 'lowerarm_r', dir: v(0.3, 0.78, 0.55) },
-      { bone: 'hand_r', dir: v(0.2, 0.75, 0.6) },
-      { bone: 'spine_03', axis: X, angle: 0.15 },
-      { bone: 'Head', axis: X, angle: 0.4 },
-    ],
-  },
   laugh: {
     seconds: 2.4,
     layers: t => [
@@ -124,19 +84,6 @@ export const GESTURES = {
       { bone: 'upperarm_l', dir: v(0.3, -0.9, 0.3) },
       { bone: 'lowerarm_l', dir: v(-0.75, -0.15, 0.65) },
     ],
-  },
-  cheer: {
-    seconds: 2.4,
-    layers: (t) => {
-      const pump = Math.sin(t * 9) * 0.25;
-      return [
-        { bone: 'upperarm_r', dir: v(-0.45, 0.88, 0.1) },
-        { bone: 'lowerarm_r', dir: v(-0.15, 1, 0.1 + pump) },
-        { bone: 'upperarm_l', dir: v(0.45, 0.88, 0.1) },
-        { bone: 'lowerarm_l', dir: v(0.15, 1, 0.1 + pump) },
-        { bone: 'Head', axis: X, angle: -0.2 },
-      ];
-    },
   },
 };
 

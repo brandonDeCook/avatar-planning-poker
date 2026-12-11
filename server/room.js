@@ -1,5 +1,5 @@
 import { sanitizeAvatar, sanitizeName } from '../shared/avatar.js';
-import { DEFAULT_SCENE, MAX_SEATS, MAX_SPECTATORS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
+import { DEFAULT_SCENE, MAX_HISTORY, MAX_PEOPLE, MAX_SEATS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
 import { DECKS, isCard, summarize } from '../shared/decks.js';
 import { REJOIN_SECONDS } from '../shared/protocol.js';
 import { allAgree, discussionPair } from '../shared/reactions.js';
@@ -9,9 +9,13 @@ import { allAgree, discussionPair } from '../shared/reactions.js';
 // Every method returns `true` when something changed (the server then sends
 // everyone the new state), or an error reason the client is told.
 //
-// Rules (docs/game-design.md): anyone at the table can vote, start a new
-// round and rename the story; only the host reveals (the user's call,
-// 2026-12-10), cancels a reveal, and changes the deck or the scene. Votes stay hidden (`voted`) until the reveal and are locked after it.
+// Rules (docs/game-design.md; the user's flow, 2026-12-10): the host runs
+// each round. It waits for the host to write the story; then everyone at the
+// table votes (a vote is "ready"); the host reveals, and picks the team's
+// estimate, which goes in the history and starts the next round. Only the
+// host writes the story, reveals or calls a countdown off, has the table vote
+// again, and changes the deck or the scene. Votes stay hidden (`voted`) until
+// the reveal and are locked after it. At most MAX_PEOPLE in a room.
 
 export function cleanStory(raw) {
   if (typeof raw !== 'string') return '';
@@ -24,7 +28,10 @@ export function createRoom({ code, deck, scene }) {
   const players = new Map();
   let hostId = null;
   let joins = 0;
-  const round = { number: 1, story: '', revealed: false, revealAt: null, summary: null };
+  /** phase: 'waiting' (for the story), 'voting' or 'revealed'. */
+  const round = { number: 1, phase: 'waiting', story: '', revealAt: null, summary: null };
+  /** The stories estimated so far, oldest first: { number, story, estimate (null: skipped), votes, average }. */
+  const history = [];
   const settings = {
     deck: DECKS[deck] ? deck : 'fibonacci',
     scene: SCENES[scene] ? scene : DEFAULT_SCENE,
@@ -36,17 +43,16 @@ export function createRoom({ code, deck, scene }) {
     return null;
   }
 
-  const spectators = () => [...players.values()].filter(p => p.seat === null).length;
-
   function passHost() {
     const next = [...players.values()].filter(p => p.connected).sort((a, b) => a.joinedAt - b.joinedAt)[0]
       ?? [...players.values()].sort((a, b) => a.joinedAt - b.joinedAt)[0];
     hostId = next?.id ?? null;
   }
 
+  /** Clears the votes: back to voting on the story (or waiting for one). */
   function clearVotes() {
     for (const p of players.values()) p.card = null;
-    round.revealed = false;
+    round.phase = round.story ? 'voting' : 'waiting';
     round.revealAt = null;
     round.summary = null;
   }
@@ -55,16 +61,17 @@ export function createRoom({ code, deck, scene }) {
     code,
     players,
     round,
+    history,
     settings,
     get hostId() { return hostId; },
     get empty() { return players.size === 0; },
 
-    /** Seats someone (or makes them a spectator if they asked, or the seats are full). */
+    /** Seats someone (or makes them a spectator if they asked). */
     join({ id, token, name, avatar, spectator = false }) {
       const clean = sanitizeName(name);
       if (!clean) return 'bad-request';
+      if (players.size >= MAX_PEOPLE) return 'full';
       const seat = spectator ? null : freeSeat();
-      if (seat === null && spectators() >= MAX_SPECTATORS) return 'full';
       players.set(id, { id, token, name: clean, avatar: sanitizeAvatar(avatar), seat, connected: true, droppedAt: null, card: null, joinedAt: joins++ });
       if (hostId === null) hostId = id;
       return true;
@@ -111,7 +118,6 @@ export function createRoom({ code, deck, scene }) {
       }
       if (avatar !== undefined) p.avatar = sanitizeAvatar(avatar);
       if (spectator === true && p.seat !== null) {
-        if (spectators() >= MAX_SPECTATORS) return 'full';
         p.seat = null;
         p.card = null;
       } else if (spectator === false && p.seat === null) {
@@ -125,7 +131,7 @@ export function createRoom({ code, deck, scene }) {
     vote(id, card) {
       const p = players.get(id);
       if (!p || p.seat === null) return 'no-seat';
-      if (round.revealed || round.revealAt !== null) return 'bad-request';
+      if (round.phase !== 'voting' || round.revealAt !== null) return 'bad-request';
       if (card === null) {
         if (p.card === null) return false;
         p.card = null;
@@ -140,9 +146,18 @@ export function createRoom({ code, deck, scene }) {
     requestReveal(id, now) {
       if (!players.has(id)) return 'no-seat';
       if (id !== hostId) return 'bad-request';
-      if (round.revealed || round.revealAt !== null) return false;
+      if (round.phase !== 'voting' || round.revealAt !== null) return false;
       if (![...players.values()].some(p => p.seat !== null && p.card !== null)) return 'bad-request';
       round.revealAt = now + REVEAL_MS;
+      return true;
+    },
+
+    /** Host only: calls the countdown off; the votes stay, unlocked. */
+    cancelReveal(id) {
+      if (!players.has(id)) return 'no-seat';
+      if (id !== hostId) return 'bad-request';
+      if (round.revealAt === null) return false;
+      round.revealAt = null;
       return true;
     },
 
@@ -157,10 +172,10 @@ export function createRoom({ code, deck, scene }) {
 
     reveal(id) {
       if (!players.get(id)) return 'no-seat';
-      if (round.revealed) return false;
+      if (round.phase !== 'voting') return false;
       const cards = [...players.values()].filter(p => p.seat !== null && p.card !== null).map(p => p.card);
       if (cards.length === 0) return 'bad-request';
-      round.revealed = true;
+      round.phase = 'revealed';
       round.revealAt = null;
       round.summary = {
         ...summarize(settings.deck, cards),
@@ -174,24 +189,50 @@ export function createRoom({ code, deck, scene }) {
       const from = players.get(id);
       const to = players.get(target);
       return !!(from && to && id !== target && from.connected && to.connected && from.seat !== null
-        && to.seat !== null && to.card === null && !round.revealed && round.revealAt === null);
+        && to.seat !== null && to.card === null && round.phase === 'voting' && round.revealAt === null);
     },
 
-    reset(id, story) {
+    /** Host only: writes the story. While the round waits for one, that starts the voting. */
+    story(id, story) {
       if (!players.get(id)) return 'no-seat';
-      // A countdown is the host's: only they call it off.
-      if (round.revealAt !== null && id !== hostId) return 'bad-request';
-      clearVotes();
-      round.number++;
-      if (story !== undefined) round.story = cleanStory(story);
+      if (id !== hostId) return 'bad-request';
+      const clean = cleanStory(story);
+      // Once there's a story, it can be reworded but not rubbed out.
+      if (!clean) return round.phase === 'waiting' ? false : 'bad-request';
+      if (clean === round.story) return false;
+      round.story = clean;
+      if (round.phase === 'waiting') round.phase = 'voting';
       return true;
     },
 
-    story(id, story) {
+    /** Host only: clear the votes and vote on the same story again. */
+    revote(id) {
       if (!players.get(id)) return 'no-seat';
-      const clean = cleanStory(story);
-      if (clean === round.story) return false;
-      round.story = clean;
+      if (id !== hostId || round.phase === 'waiting') return 'bad-request';
+      clearVotes();
+      return true;
+    },
+
+    /**
+     * Host only: the team's estimate for the story (a card of the deck, once
+     * revealed), or null to skip it (any time it's being voted on). It goes in
+     * the history, and the next round waits for its story.
+     */
+    estimate(id, card) {
+      if (!players.get(id)) return 'no-seat';
+      if (id !== hostId || round.phase === 'waiting' || round.revealAt !== null) return 'bad-request';
+      if (card !== null && (round.phase !== 'revealed' || !isCard(settings.deck, card))) return 'bad-request';
+      history.push({
+        number: round.number,
+        story: round.story,
+        estimate: card,
+        votes: round.summary?.votes ?? 0,
+        average: round.summary?.average ?? null,
+      });
+      if (history.length > MAX_HISTORY) history.shift();
+      round.number++;
+      round.story = '';
+      clearVotes();
       return true;
     },
 
@@ -221,6 +262,7 @@ export function createRoom({ code, deck, scene }) {
         deck: settings.deck,
         scene: settings.scene,
         round: { ...round },
+        history,
         you: me ? { id: me.id, token: me.token, host: me.id === hostId } : null,
         players: [...players.values()].map(p => ({
           id: p.id,
@@ -230,7 +272,7 @@ export function createRoom({ code, deck, scene }) {
           connected: p.connected,
           host: p.id === hostId,
           voted: p.card !== null,
-          card: round.revealed || p.id === viewerId ? p.card : null,
+          card: round.phase === 'revealed' || p.id === viewerId ? p.card : null,
         })),
       };
     },

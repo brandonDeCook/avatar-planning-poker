@@ -4,8 +4,8 @@
 export const SOUND_FILES = {
   card: ['card-1.wav', 'card-2.wav', 'card-3.wav'],
   tick: ['tick.wav'], reveal: ['reveal.wav'], consensus: ['consensus.wav'],
-  paper: ['paper.wav'], wave: ['wave.wav'], 'thumbs-up': ['thumbs-up.wav'],
-  think: ['think.wav'], laugh: ['laugh.wav'], facepalm: ['facepalm.wav'], cheer: ['consensus.wav'],
+  paper: ['paper.wav'], story: ['story.wav'], wave: ['wave.wav'], 'thumbs-up': ['thumbs-up.wav'],
+  laugh: ['laugh.wav'], facepalm: ['facepalm.wav'], cheer: ['consensus.wav'],
 };
 /**
  * Each scene's background (the user's picks, 2026-12-10; scripts/import-ambience.ps1)
@@ -52,7 +52,7 @@ export function createAudio() {
   let master = null;
   const buffers = new Map();
   const playing = new Set();
-  const volumes = { card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3 };
+  const volumes = { card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3, story: 0.35 };
   /** The scene whose background should play (null: none), what's playing, and the one loop kept decoded. */
   let wanted = null;
   let ambience = null;

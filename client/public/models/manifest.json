@@ -418,14 +418,50 @@
       "Idle_Talking_Loop": {
         "seconds": 2.93
       },
+      "PickUp_Table": {
+        "seconds": 0.83
+      },
       "Sitting_Idle_Loop": {
         "seconds": 1.67
       },
       "Sitting_Talking_Loop": {
         "seconds": 2.93
+      },
+      "Walk_Loop": {
+        "seconds": 1.33
       }
     },
-    "bytes": 160252
+    "bytes": 212640
+  },
+  "mixamo": {
+    "file": "anims/mixamo.glb",
+    "clips": {
+      "Sit_Idle": {
+        "seconds": 6.4
+      },
+      "Sit_Shift": {
+        "seconds": 7
+      },
+      "Sit_Drink": {
+        "seconds": 10.7
+      },
+      "Sit_Clap": {
+        "seconds": 4.17
+      },
+      "Sit_Thumbs_Up": {
+        "seconds": 3.43
+      },
+      "Sit_Disapprove": {
+        "seconds": 3.93
+      },
+      "Sit_Victory": {
+        "seconds": 3.1
+      },
+      "Sit_Wave": {
+        "seconds": 0.53
+      }
+    },
+    "bytes": 536464
   },
   "props": {
     "file": "props.glb",

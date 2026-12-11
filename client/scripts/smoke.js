@@ -1,6 +1,6 @@
 // After a deploy (cd.yml) or by hand: `npm run smoke -- <server url> <client url>`.
 // Checks /health, that the client page loads, and that a real socket can open
-// a room and vote in it.
+// a room, write its story and vote on it.
 import { io } from 'socket.io-client';
 import { EVENTS, PROTOCOL_VERSION } from '../../shared/protocol.js';
 
@@ -22,10 +22,12 @@ console.log('[smoke] client page ok');
 const socket = io(server, { transports: ['websocket'], extraHeaders: { origin: client } });
 const timer = setTimeout(() => fail('no room state within 10 s'), 10_000);
 socket.on(EVENTS.ERROR, ({ reason }) => fail(`room error ${reason}`));
-let voted = false;
 socket.on(EVENTS.STATE, (state) => {
-  if (!voted) {
-    voted = true;
+  if (state.round.phase === 'waiting') {
+    socket.emit(EVENTS.STORY, { story: 'Smoke test' });
+    return;
+  }
+  if (!state.players[0]?.voted) {
     socket.emit(EVENTS.VOTE, { card: '5' });
     return;
   }

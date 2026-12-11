@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { MAX_SEATS } from '../../shared/constants.js';
 import { SEAT_ORDER, TABLE, cardPlace, seatAngle, seatPlace } from '../src/render/seats.js';
 
-test('seat 0 is at the front, seat 1 across from it, then the sides: a small team faces each other', () => {
-  assert.equal(seatAngle(0, MAX_SEATS), 0);
-  assert.ok(Math.abs(seatAngle(1, MAX_SEATS) - Math.PI) < 1e-9);
+test('seat 0 is at the front, seat 1 across from it, then the ends: a small team faces each other', () => {
+  assert.equal(MAX_SEATS, 10);
+  const front = seatAngle(0, MAX_SEATS);
+  assert.ok(Math.cos(front) > 0.9, 'at the front');
+  assert.ok(Math.abs(seatAngle(1, MAX_SEATS) - front - Math.PI) < 1e-9);
   const [right, left] = [seatAngle(2, MAX_SEATS), seatAngle(3, MAX_SEATS)];
   assert.ok(Math.abs(right - Math.PI / 2) < 1e-9 && Math.abs(left - (Math.PI * 3) / 2) < 1e-9);
   assert.equal(new Set(SEAT_ORDER).size, MAX_SEATS, 'every place used once');

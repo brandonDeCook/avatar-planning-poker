@@ -3,9 +3,20 @@ import { EVENTS, PROTOCOL_VERSION } from '../../../shared/protocol.js';
 
 // The socket to the poker server, and taking your seat back after a reload or
 // a dropped connection: the room's token lives in sessionStorage (per tab), so
-// a reload rejoins and a second tab is a second person.
+// a reload rejoins and a second tab is a second person. An invite link to a
+// different room, opened in the same tab, goes to that room, not back to the
+// seat (the user's bug, 2026-12-10: it kept loading the old room).
 
 const TOKEN_KEY = 'poker.token';
+/** The room the saved seat is in. */
+const ROOM_KEY = 'poker.tokenRoom';
+
+/** Whether to take back the saved seat (in `savedRoom`), given the room the page's link asks for (`wantedRoom`, or none). */
+export function shouldRejoin({ token, savedRoom, wantedRoom }) {
+  if (!token) return false;
+  if (!wantedRoom) return true;
+  return !!savedRoom && savedRoom.trim().toUpperCase() === wantedRoom.trim().toUpperCase();
+}
 
 export function serverUrl(href) {
   const param = new URL(href).searchParams.get('server');
@@ -20,9 +31,12 @@ function storage() {
   }
 }
 
-export function createConnection(url, { onState, onError, onEmote, onPaper, onStatus }) {
+/** `room`: the room the page's link asks for (?room=), if any. */
+export function createConnection(url, { room = null, onState, onError, onEmote, onPaper, onStatus }) {
   const socket = io(url, { transports: ['websocket'] });
   let token = storage()?.getItem(TOKEN_KEY) ?? null;
+  // A link to another room: that's where you're going (the old seat expires on its own).
+  if (!shouldRejoin({ token, savedRoom: storage()?.getItem(ROOM_KEY), wantedRoom: room })) forget();
   let rejoining = false;
 
   socket.on(EVENTS.HELLO, ({ protocol }) => {
@@ -48,6 +62,7 @@ export function createConnection(url, { onState, onError, onEmote, onPaper, onSt
       token = state.you.token;
       storage()?.setItem(TOKEN_KEY, token);
     }
+    if (state.code) storage()?.setItem(ROOM_KEY, state.code);
     onState(state);
   });
   socket.on(EVENTS.ERROR, ({ reason }) => {
@@ -66,6 +81,7 @@ export function createConnection(url, { onState, onError, onEmote, onPaper, onSt
   function forget() {
     token = null;
     storage()?.removeItem(TOKEN_KEY);
+    storage()?.removeItem(ROOM_KEY);
   }
 
   const send = (event, payload = {}) => socket.emit(event, payload);
@@ -78,9 +94,11 @@ export function createConnection(url, { onState, onError, onEmote, onPaper, onSt
     },
     profile: p => send(EVENTS.PROFILE, p),
     vote: card => send(EVENTS.VOTE, { card }),
-    reveal: () => send(EVENTS.REVEAL),
-    reset: story => send(EVENTS.RESET, story === undefined ? {} : { story }),
     story: story => send(EVENTS.STORY, { story }),
+    reveal: () => send(EVENTS.REVEAL),
+    cancel: () => send(EVENTS.CANCEL),
+    revote: () => send(EVENTS.REVOTE),
+    estimate: card => send(EVENTS.ESTIMATE, { card }),
     settings: p => send(EVENTS.SETTINGS, p),
     emote: emote => send(EVENTS.EMOTE, { emote }),
     paper: target => send(EVENTS.PAPER, { target }),

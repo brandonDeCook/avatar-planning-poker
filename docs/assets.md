@@ -15,7 +15,8 @@ The user supplied `Downloads/planning_poker_assets/400 Sounds Pack (1).zip`.
 `client/scripts/import-sounds.ps1` selects 12 WAVs into `client/public/sounds/`
 (under 2 MB total); pass `-Archive` to import from another location. The script
 records every source filename. Card draws have three variations; reveal uses
-a card fan, paper balls use paper scrunch, countdown uses a UI click, and
+a card fan, paper balls use paper scrunch, countdown uses a UI click, a new
+story the music-box chime (added after M4), and
 emotes/agreement use pops and harpsichord cues. `client/src/audio.js` maps them.
 The source archive has no license/readme bundled; these audio assets are
 user-provided and are not covered by the models' CC0 statement above.
@@ -90,7 +91,8 @@ for the picker's swatches.
 `client/public/models/` (scripts/asset-list.js lists what it takes):
 `characters/male.glb` and `female.glb` (every part on one skeleton),
 `textures/<outfit>-<n>.webp`, `anims/ual.glb` (only the clips the code
-names), `props.glb`, `village.glb`, `nature.glb`, `manifest.json`. Some
+names), `anims/mixamo.glb` (below), `props.glb`, `village.glb`,
+`nature.glb`, `manifest.json`. `-- --mixamo` redoes only the Mixamo clips. Some
 model files name pictures that sit elsewhere in the pack, or under a
 slightly different name (`_png.png`): the importer finds them by file name.
 
@@ -105,7 +107,7 @@ slightly different name (`_png.png`): the importer finds them by file name.
 | Tavern (alt.) | BattleRoach Low Poly Medieval Tavern Interior | CC0: bar, tables, benches, barrels, chairs | <https://battleroach.itch.io/low-poly-m> |
 
 Both scenes (client/src/render/scenes.js) are built round the same oval
-table and 12 seats: chairs in the tavern, stools outdoors. The meeting room
+table and 10 seats: chairs in the tavern, stools outdoors. The meeting room
 (KayKit Furniture Bits) was dropped by the user.
 
 ## Looked at and not picked
@@ -120,6 +122,28 @@ table and 12 seats: chairs in the tavern, stools outdoors. The meeting room
 - Paid or unclear-license character kits (JJ Steeple modular PSX, justcreate3d
   modular fantasy, floreswa low-poly): not CC0 or not checked.
 
+## Mixamo animations (the user's download, 2026-12-10)
+
+Ten FBX files from [Mixamo](https://www.mixamo.com) (Adobe; free to use in
+projects, royalty-free), downloaded without skin into
+`Downloads/planning_poker_assets/` and copied to `art/raw/mixamo/` (not
+committed, like every raw file): Sitting Idle, Sitting, Sitting Drinking,
+Sitting Clap, Sitting Thumbs Up (twice, the same clip), Sitting
+Disapproval, Victory (seated), Waving (standing) and Male Sitting Pose
+(one still frame, not used).
+
+`scripts/retarget.js` moves each onto our skeleton: both rest in a T-pose,
+so each bone's turn from rest, in the world, is copied onto its twin (after
+nudging our rest so each bone points the way Mixamo's does), and the hips'
+movement is scaled from Mixamo's centimetres. `asset-list.js` (`MIXAMO`)
+names each clip for the client and how it's cut: the drink loses its
+walk-in (it starts at 4.5 s), Victory keeps 0.5–3.6 s, and the standing
+wave keeps the waist up, on the seated idle's legs. The importer then
+starts every clip with its pelvis where the library's own sitting clip has
+it (on the chair), turns it to face the table, drops the finger-tip bones
+(they move nothing) and stores turns as 16-bit numbers: 8 clips, about
+540 kB.
+
 ## Getting the files
 
 itch.io's free tier: **Download Now** → **No thanks, just take me to the
@@ -133,4 +157,5 @@ art/raw/ual/              Universal Animation Library
 art/raw/nature-megakit/   Stylized Nature MegaKit
 art/raw/fantasy-props/    Fantasy Props MegaKit
 art/raw/medieval-village/ Medieval Village MegaKit
+art/raw/mixamo/           the Mixamo FBX files (above)
 ```

@@ -86,6 +86,8 @@ export async function startGallery(container, panel) {
       [...models.clips.keys()].sort().map(n => h('option', { selected: n === clip }, n)))),
     h('label', 'Gesture', h('select', { onchange: (e) => { view.gesture(e.target.value); e.target.value = ''; } },
       [h('option', { value: '' }, 'play one…'), ...Object.keys(GESTURES).map(n => h('option', { value: n }, n))])),
+    h('label', 'Act out', h('select', { onchange: (e) => { view.act({ clip: e.target.value }); e.target.value = ''; } },
+      [h('option', { value: '' }, 'play one…'), ...Object.keys(models.manifest.mixamo.clips).map(n => h('option', { value: n }, n))])),
     h('label.toggle', h('input', { type: 'checkbox', onchange: e => view.hold(e.target.checked) }), 'Hold a card'),
     h('p', `${(Object.values(models.manifest).reduce((n, v) => n + (v.bytes ?? 0), 0) / 1e6).toFixed(1)} MB in kits/anims; drag to turn, scroll to zoom`),
   ));

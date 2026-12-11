@@ -90,13 +90,37 @@ needs them.
 - Finished: confetti bursts over the table (it had started above the view);
   a bigger, slower paper ball thrown with a wind-up that lands on the table.
   A real-phone check is still to do (M5).
+- Deployed to Azure 2026-12-10: every push to main deploys.
+
+## M4.5 The host-run round (protocol 5, uncommitted)
+
+The user's flow (2026-12-10), docs/game-design.md "A round":
+- At most 10 people in a room (seated or watching); 10 places round the
+  table, four a side and one at each end.
+- The host starts each round by writing the story on the paper; a gold
+  sparkle burst and chime as it goes up, and the sparkles stay for anyone
+  who hasn't read it ("A new story! Tap the paper to read it").
+- Picking a card makes you ready: a green ✔ in the list, ✅ on your tag.
+- The host reveals; the cards go down face up (and stand to face you), and
+  the votes are in the HUD too.
+- The host picks the team's estimate (or votes again, or skips); it goes in
+  the room's Stories list (Copy as text) and the next round waits for its
+  story.
+
+## M4.6 Animations (uncommitted)
+
+- The user's Mixamo clips on our skeleton (scripts/retarget.js): a seated
+  idle, fidgets (shifting, a drink with a mug), and emotes acted out by
+  clips (wave, thumbs up, head shake, victory); the table claps on
+  agreement. The gallery's **Act out** plays any of them.
+- Invite links to another room open that room (not the seat saved in the tab).
+- Livelier scenes: the tavern's waitress and night sky; outdoors, moths and birds.
 
 ## M5 Polish
 
-- Round history for the session (story, result, suggested card) and copy as
-  text/CSV.
+- Round history: done in M4.5 (Stories, Copy as text); CSV if wanted.
 - Accessibility: keyboard play (number keys), readable contrast, reduced motion.
-- Performance budget on a mid-range phone: ≤ 150 draw calls, ≥ 50 fps with 12
+- Performance budget on a mid-range phone: ≤ 150 draw calls, ≥ 50 fps with 10
   avatars.
 - A browser smoke test in CI (headless Chrome plays a round), like Nightfall Keep's.
 

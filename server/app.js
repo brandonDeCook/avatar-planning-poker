@@ -156,9 +156,11 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
 
     on(EVENTS.PROFILE, p => act((room, id) => room.profile(id, p)));
     on(EVENTS.VOTE, ({ card }) => act((room, id) => room.vote(id, card === null ? null : String(card))));
-    on(EVENTS.REVEAL, () => act((room, id) => room.requestReveal(id, now())));
-    on(EVENTS.RESET, ({ story }) => act((room, id) => room.reset(id, story)));
     on(EVENTS.STORY, ({ story }) => act((room, id) => room.story(id, story)));
+    on(EVENTS.REVEAL, () => act((room, id) => room.requestReveal(id, now())));
+    on(EVENTS.CANCEL, () => act((room, id) => room.cancelReveal(id)));
+    on(EVENTS.REVOTE, () => act((room, id) => room.revote(id)));
+    on(EVENTS.ESTIMATE, ({ card }) => act((room, id) => room.estimate(id, card === null || card === undefined ? null : String(card))));
     on(EVENTS.SETTINGS, p => act((room, id) => room.configure(id, { deck: p.deck, scene: p.scene })));
 
     on(EVENTS.EMOTE, ({ emote }) => {

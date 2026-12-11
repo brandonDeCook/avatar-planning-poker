@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MAX_SEATS } from '../../../shared/constants.js';
-import { CLIPS, createAvatar } from './avatarModel.js';
+import { CLAP, CLIPS, EMOTE_CLIPS, createAvatar } from './avatarModel.js';
 import { cardFace } from './cardFace.js';
 import { createCard, placeCard, setFace } from './cards.js';
 import { textSprite } from './labels.js';
@@ -13,19 +13,21 @@ import { THROW_RELEASE } from './gestures.js';
 
 // The 3D room, seen through your own eyes (the user's call, 2026-12-10):
 // you sit in your chair, your body below you, everyone else round the table.
-// Voting puts a card in your hand, its back to the others; at the reveal
-// everyone lays theirs face up on the table, one after another round it
-// (cards.js). Heads turn to whoever just did something, and wander when
+// Voting puts a card in your hand, its back to the others, and a ✅ on your
+// name tag (ready); at the reveal everyone lays theirs face up on the
+// table, one after another round it, and it stands to face you (cards.js).
+// Heads turn to whoever just did something, and wander when
 // nothing's happening. Drag to look round, scroll to zoom, double-click to
 // look back at the table. Watchers stand in a back corner. Third person
 // (the user's call, 2026-12-10, to see yourself as others do) puts the
 // camera up behind your chair, your whole avatar in view. The story is a
 // sheet of paper in the middle of the table (storyPaper.js): tapping it
-// calls `onStory` (the HUD opens it to read).
+// calls `onStory` (the HUD opens it to read, or for the host to write), and
+// it sparkles (`setMagic`) until you have.
 //
-// `createTableView(container, { lite, onStory })` → { setState(state), emote(fromId, emote), dispose() }
+// `createTableView(container, { lite, onStory })` → { setState(state), setMagic(on), emote(fromId, emote), paper(fromId, targetId), dispose() }
 
-export const EMOJI = { wave: '👋', 'thumbs-up': '👍', think: '🤔', laugh: '😂', facepalm: '🤦', cheer: '🎉' };
+export const EMOJI = { wave: '👋', 'thumbs-up': '👍', laugh: '😂', facepalm: '🤦', cheer: '🎉' };
 
 /** Seconds between one player laying their card and the next. */
 const LAY_STAGGER = 0.16;
@@ -59,7 +61,7 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
 
   const scene = new THREE.Scene();
   const reactions = createReactions(scene, { lite });
-  const storyPaper = createStoryPaper(scene);
+  const storyPaper = createStoryPaper(scene, { lite });
   scene.background = new THREE.Color('#1a1410');
   const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
   scene.add(camera);
@@ -79,7 +81,10 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
   function setScene(id) {
     if (!models || id === sceneId) return;
     sceneId = id;
-    if (place) scene.remove(place.group);
+    if (place) {
+      scene.remove(place.group);
+      place.dispose?.();
+    }
     place = buildScene(id, models);
     scene.add(place.group);
     scene.background = new THREE.Color(place.sky);
@@ -163,12 +168,18 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
   function setState(state) {
     const previous = lastState;
     lastState = state;
+    const wasRevealed = previous?.round.phase === 'revealed';
+    const isRevealed = state.round.phase === 'revealed';
     if (previous?.code !== state.code || previous?.round.number !== state.round.number || previous?.deck !== state.deck
-      || previous?.scene !== state.scene || (previous?.round.revealed && !state.round.revealed)) reactions.clear();
+      || previous?.scene !== state.scene || (wasRevealed && !isRevealed)) reactions.clear();
     if (previous?.code === state.code && previous.round.number === state.round.number
-      && !previous.round.revealed && state.round.revealed && state.round.summary?.celebrate) reactions.celebrate();
+      && !wasRevealed && isRevealed && state.round.summary?.celebrate) {
+      reactions.celebrate();
+      // Everyone applauds, once their card's down.
+      for (const [id, person] of people) setTimeout(() => people.get(id) === person && person.avatar.act(CLAP), 900 + Math.random() * 400);
+    }
     setScene(state.scene);
-    if (state.you) storyPaper.set(state.round.number, state.round.story ?? '');
+    if (state.you) storyPaper.set({ number: state.round.number, story: state.round.story ?? '', host: !!state.you.host });
     else storyPaper.hide();
     if (!models) return;
     meId = state.you?.id ?? null;
@@ -179,8 +190,8 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
       if (!ids.has(id) || person.self !== (id === meId && !thirdPerson)) remove(id, person);
     }
 
-    const turning = state.round.revealed && !revealed;
-    revealed = state.round.revealed;
+    const turning = isRevealed && !revealed;
+    revealed = isRevealed;
     // Laid one after another round the table, from seat 0.
     const order = seated.filter(p => p.card !== null).sort((a, b) => a.seat - b.seat).map(p => p.id);
 
@@ -211,10 +222,12 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
       }
       if (person.seat !== p.seat) seat(person, p.seat);
 
-      // Name tags over everyone else (yours would sit in your eyes).
-      const discussion = state.round.revealed ? state.round.summary?.discussion : null;
+      // Name tags over everyone else (yours would sit in your eyes): ✅ once they've picked a card;
+      // after the reveal, who's at either end of a wide spread, and what they said.
+      const discussion = isRevealed ? state.round.summary?.discussion : null;
       const extreme = discussion?.low === p.id ? 'Low' : discussion?.high === p.id ? 'High' : null;
-      const text = mine ? '' : `${tagText(p)}${extreme ? ` · ${extreme}: ${p.card}` : ''}`;
+      const ready = p.voted && !isRevealed ? '✅ ' : '';
+      const text = mine ? '' : `${ready}${tagText(p)}${extreme ? ` · ${extreme}: ${p.card}` : ''}`;
       if (text !== person.tagText) {
         if (person.tag) {
           person.avatar.group.remove(person.tag);
@@ -276,10 +289,13 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
       person.avatar.group.add(bubble);
       person.bubbles.push({ sprite: bubble, age: 0 });
     }
-    // They act it out, and say something while the bubble's up; everyone looks.
-    person.avatar.gesture(name);
-    person.talk = EMOTE_SECONDS;
-    person.avatar.play(CLIPS.talk);
+    // They act it out (a clip of its own, or a pose with something said while the bubble's up); everyone looks.
+    if (EMOTE_CLIPS[name]) person.avatar.act(EMOTE_CLIPS[name]);
+    else {
+      person.avatar.gesture(name);
+      person.talk = EMOTE_SECONDS;
+      person.avatar.play(CLIPS.talk);
+    }
     focus = { id: fromId, until: time + FOCUS_SECONDS };
   }
 
@@ -428,7 +444,7 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
       }
       person.bubbles = person.bubbles.filter(b => b.age < EMOTE_SECONDS);
     }
-    place?.tick(dt, time);
+    place?.tick(dt, time, new Set([...people.values()].map(p => p.seat).filter(s => s !== undefined && s !== null)));
     reactions.tick(dt);
     storyPaper.tick(dt, camera);
     renderer.render(scene, camera);
@@ -436,6 +452,10 @@ export function createTableView(container, { lite = false, onStory = () => {} } 
 
   return {
     setState,
+    /** The story paper keeps sparkling (you haven't read it yet). */
+    setMagic(on) {
+      storyPaper.magic(on);
+    },
     emote,
     paper,
     scene,

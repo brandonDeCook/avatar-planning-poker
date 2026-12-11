@@ -2,25 +2,52 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { HAIR_COLORS, SKIN_TONES, STYLES } from '../../../shared/avatar.js';
 import { GESTURES, HOLD, HOLD_SELF, applyLayers, envelope, readRest, resetPose } from './gestures.js';
-import { outfitTexture } from './models.js';
+import { outfitTexture, piece } from './models.js';
 
 // A real avatar: a copy of one body (every part on one skeleton) showing the
 // parts the avatar picked, its skin and hair tinted, each piece of clothing
-// in its slot's colour picture, and its own animation mixer, with hand-made poses laid over the
-// clip (gestures.js): holding a card, laying it down, the emotes, and the
-// head turning to look at someone.
+// in its slot's colour picture, and its own animation mixer. Seated, it
+// breathes and shifts in its chair (Mixamo's seated idle, the user's
+// download, 2026-12-10), and now and then fidgets: settles in the chair,
+// or has a drink. Emotes with a clip of their own (`act`: waving, a thumbs
+// up, cheering, shaking its head, clapping) play it and go back to sitting;
+// hand-made poses lie over whatever plays (gestures.js): holding a card,
+// laying it down, laughing, and the head turning to look at
+// someone.
 //
 // Tinting: the skin and hair pictures have colour of their own (the
 // manifest's `tints`), so the material colour is the tone divided by that:
 // on average the picture comes out the chosen tone, with its shading kept.
 
-/** The clips the game plays (the importer ships only names written in quotes in src/). */
+/**
+ * The clips the game plays (the importer ships only the library's clips
+ * named in quotes in src/; the Sit_ ones are Mixamo's, scripts/asset-list.js).
+ * `seat` is the library's own still sit: the Mixamo clips are seated where it is.
+ */
 export const CLIPS = {
-  sit: 'Sitting_Idle_Loop',
+  sit: 'Sit_Idle',
+  seat: 'Sitting_Idle_Loop',
   talk: 'Sitting_Talking_Loop',
   stand: 'Idle_Loop',
   standTalk: 'Idle_Talking_Loop',
 };
+/** Clips that loop (the rest play once). */
+const LOOPS = new Set([CLIPS.sit, CLIPS.seat, CLIPS.talk, CLIPS.stand, CLIPS.standTalk]);
+/** Emotes acted out by a clip: which, and for how long (s; a wave repeats). The others are hand-made poses (gestures.js). */
+export const EMOTE_CLIPS = {
+  wave: { clip: 'Sit_Wave', seconds: 2.6 },
+  'thumbs-up': { clip: 'Sit_Thumbs_Up' },
+  facepalm: { clip: 'Sit_Disapprove' },
+  cheer: { clip: 'Sit_Victory' },
+};
+/** Everyone agreed: the table applauds. */
+export const CLAP = { clip: 'Sit_Clap' };
+/** Fidgets while sitting idle, every so often (s): settling in the chair, or a drink (not with a card in hand: it's the same hand). */
+const FIDGETS = { every: [14, 32], clips: ['Sit_Shift', 'Sit_Drink'], drink: 'Sit_Drink' };
+/** Seconds to blend into a clip and back out of it. */
+const BLEND = 0.4;
+/** The drink's mug (the props kit's, 0.18 m tall): this much of its size, in the right hand. */
+const MUG = { scale: 0.6, height: 0.18 };
 
 /** Meshes hidden on your own avatar (first person: the camera is in your head). */
 const HEAD_PARTS = ['head', 'eyes', 'eyebrows', 'beard', 'hair-buzzed', 'hair-buzzed-f', 'hair-parted', 'hair-long', 'hair-buns',
@@ -74,6 +101,12 @@ export function createAvatar(models, avatar, { self = false } = {}) {
   let held = 0;
   /** Gestures playing: { name, t }. */
   let gestures = [];
+  /** A clip acted out over the sitting (an emote, a fidget): { action, left (s) }. */
+  let acting = null;
+  /** The mug in hand while having a drink: { mesh, size, shown (0–1) }. */
+  let mug = null;
+  /** Seconds to the next fidget. */
+  let fidgetIn = FIDGETS.every[0] * Math.random() + FIDGETS.every[0];
   /** The head's turn from straight ahead (radians): wanted and eased. */
   let lookWant = 0;
   let look = 0;
@@ -115,7 +148,32 @@ export function createAvatar(models, avatar, { self = false } = {}) {
     group.add(body);
     mixer = new THREE.AnimationMixer(body);
     current = null;
+    acting = null;
+    mug = null;
     view.play(clipName, { fade: 0 });
+  }
+
+  /** A drink comes with a mug in the right hand, upright as it starts, then going wherever the hand goes (up to the mouth and back). */
+  function drink(dt) {
+    const drinking = acting?.name === FIDGETS.drink;
+    if (drinking && !mug) {
+      const hand = body.getObjectByName('hand_r');
+      group.updateMatrixWorld(true);
+      const mesh = piece(models.kits.props, 'Mug');
+      const turn = hand.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(group.getWorldQuaternion(new THREE.Quaternion()));
+      const base = view.handPosition(new THREE.Vector3()).add(_eye.set(0, -MUG.height * MUG.scale / 2, 0));
+      hand.add(mesh);
+      mesh.quaternion.copy(turn);
+      mesh.position.copy(hand.worldToLocal(base));
+      mug = { mesh, size: MUG.scale / hand.getWorldScale(_eye).x, shown: 0 };
+    }
+    if (!mug) return;
+    mug.shown = THREE.MathUtils.clamp(mug.shown + (drinking ? dt : -dt) * 4, 0, 1);
+    mug.mesh.scale.setScalar(Math.max(0.001, mug.shown * mug.size));
+    if (!drinking && mug.shown === 0) {
+      mug.mesh.removeFromParent();
+      mug = null;
+    }
   }
 
   const view = {
@@ -147,15 +205,29 @@ export function createAvatar(models, avatar, { self = false } = {}) {
     /** Cross-fades to clip `name`, starting somewhere random in a loop so a table doesn't breathe in step. */
     play(name, { fade = 0.3 } = {}) {
       clipName = name;
-      if (!mixer) return;
+      // Acting something out: it goes back to this when it's done.
+      if (!mixer || acting) return;
       const clip = models.clips.get(name);
       if (!clip || current?.getClip() === clip) return;
       const action = mixer.clipAction(clip);
       action.reset();
-      if (/Loop/.test(name)) action.time = Math.random() * clip.duration;
+      if (LOOPS.has(name)) action.time = Math.random() * clip.duration;
       action.play();
       if (current) current.crossFadeTo(action, fade, false);
       current = action;
+    },
+    /** Acts out clip `clip` (EMOTE_CLIPS, CLAP) over `seconds` (its length; longer repeats it), then goes back to sitting. */
+    act({ clip: name, seconds }) {
+      const clip = models.clips.get(name);
+      if (!mixer || !clip) return;
+      const action = mixer.clipAction(clip);
+      action.reset();
+      action.setLoop(seconds > clip.duration ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      action.clampWhenFinished = true;
+      action.play();
+      const from = acting?.action ?? current;
+      if (from && from !== action) from.crossFadeTo(action, BLEND, false);
+      acting = { action, left: seconds ?? clip.duration, name };
     },
     /** Holds a card up in the right hand (or puts the hand back down). */
     hold(on) {
@@ -189,9 +261,31 @@ export function createAvatar(models, avatar, { self = false } = {}) {
     },
     tick(dt) {
       if (!mixer) return;
+      if (acting) {
+        acting.left -= dt;
+        // Back to sitting (or talking) as it ends.
+        if (acting.left <= BLEND) {
+          const back = mixer.clipAction(models.clips.get(clipName));
+          back.reset();
+          back.time = Math.random() * back.getClip().duration;
+          back.play();
+          acting.action.crossFadeTo(back, BLEND, false);
+          current = back;
+          acting = null;
+        }
+      } else if (!self && clipName === CLIPS.sit && !gestures.length) {
+        fidgetIn -= dt;
+        if (fidgetIn <= 0) {
+          fidgetIn = FIDGETS.every[0] + Math.random() * (FIDGETS.every[1] - FIDGETS.every[0]);
+          const choices = FIDGETS.clips.filter(c => !(holding && c === FIDGETS.drink));
+          view.act({ clip: choices[Math.floor(Math.random() * choices.length)] });
+        }
+      }
       resetPose(rest);
       mixer.update(dt);
-      held += (holding - held) * Math.min(1, dt * 6);
+      // A clip's arms are its own: the card goes where its hand does.
+      held += ((acting ? 0 : holding) - held) * Math.min(1, dt * 6);
+      drink(dt);
       look += (lookWant - look) * Math.min(1, dt * 4);
       applyLayers(rest, group, [{ bone: 'neck_01', axis: UP, angle: look * 0.4 }, { bone: 'Head', axis: UP, angle: look * 0.6 }], 1);
       applyLayers(rest, group, self ? HOLD_SELF : HOLD, held);

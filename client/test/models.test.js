@@ -4,7 +4,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BODIES, DEFAULT_AVATAR, HAIRSTYLES, HEADWEAR, NECKWEAR, OUTFIT_COLORS, SHOULDERS, STYLES, TOPS } from '../../shared/avatar.js';
-import { CLIPS, visibleParts } from '../src/render/avatarModel.js';
+import { CLAP, CLIPS, EMOTE_CLIPS, visibleParts } from '../src/render/avatarModel.js';
+import { MIXAMO } from '../scripts/asset-list.js';
 
 // The imported models (scripts/import-assets.js) against the code that uses
 // them: a renamed part, a dropped clip or a missing piece fails here, not as
@@ -20,7 +21,7 @@ const BUDGET_MB = 18;
 test('every file the manifest names is on disk', () => {
   const files = [
     ...Object.values(manifest.characters).map(c => c.file),
-    manifest.anims.file,
+    manifest.anims.file, manifest.mixamo.file,
     manifest.props.file, manifest.village.file, manifest.nature.file,
     ...Object.values(manifest.outfits).flat().map(o => o.file),
   ];
@@ -55,7 +56,12 @@ test('a hood hides the hair, a helmet the beard too, a crown neither', () => {
 });
 
 test('every clip the game plays was imported', () => {
-  for (const clip of Object.values(CLIPS)) assert.ok(manifest.anims.clips[clip], clip);
+  const clips = { ...manifest.anims.clips, ...manifest.mixamo.clips };
+  const named = [...Object.values(CLIPS), ...Object.values(EMOTE_CLIPS).map(e => e.clip), CLAP.clip, 'Sit_Shift', 'Sit_Drink'];
+  for (const clip of named) assert.ok(clips[clip], clip);
+  // And every Mixamo clip listed is shipped, at most 1 MB of them.
+  for (const clip of Object.keys(MIXAMO)) assert.ok(manifest.mixamo.clips[clip], clip);
+  assert.ok(manifest.mixamo.bytes < 1e6);
 });
 
 test('every style has all its colour pictures', () => {

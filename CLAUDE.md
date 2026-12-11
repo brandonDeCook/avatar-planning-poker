@@ -7,7 +7,7 @@ or outdoors), play cards face down, reveal together.
 - **Frontend**: Three.js 0.187 (JavaScript, ES modules) + Vite in `/client` (dev port 3200)
 - **Backend**: Node.js 22 + Express + Socket.IO in `/server` (dev port 5200), event-driven (no tick loop)
 - **Shared**: `/shared`: protocol.js (events), decks.js (cards, summaries), avatar.js (avatar data, name cleaning), constants.js (limits, scenes, emotes)
-- **Assets**: Quaternius Universal characters/outfits/animations + Fantasy Props, Medieval Village and Stylized Nature MegaKits, all CC0 (docs/assets.md). `client/scripts/import-assets.js` turns art/raw/ into the committed `client/public/models/`
+- **Assets**: Quaternius Universal characters/outfits/animations + Fantasy Props, Medieval Village and Stylized Nature MegaKits, all CC0, plus the user's Mixamo clips retargeted onto that skeleton (scripts/retarget.js) (docs/assets.md). `client/scripts/import-assets.js` turns art/raw/ into the committed `client/public/models/`
 - **Tests**: `node --test` in every package
 - **Deploy**: client → Azure Static Web App, server → Azure App Service, Bicep in `/infra`, GitHub Actions
 
