@@ -11,8 +11,17 @@ function fail(message) {
   process.exit(1);
 }
 
-const health = await fetch(`${server}/health`).then(r => r.json()).catch(e => fail(`/health: ${e.message}`));
-if (health.protocol !== PROTOCOL_VERSION) fail(`server protocol ${health.protocol}, client ${PROTOCOL_VERSION}`);
+/** How long a just-deployed server may keep answering as the old one while App Service swaps it in (s). */
+const SWAP_SECONDS = 180;
+
+let health;
+for (const until = Date.now() + SWAP_SECONDS * 1000; ;) {
+  health = await fetch(`${server}/health`).then(r => r.json()).catch(e => ({ error: e.message }));
+  if (health.protocol === PROTOCOL_VERSION) break;
+  if (Date.now() > until) fail(health.error ? `/health: ${health.error}` : `server protocol ${health.protocol}, client ${PROTOCOL_VERSION}`);
+  console.log(`[smoke] waiting for the new server (${health.error ?? `protocol ${health.protocol}`})`);
+  await new Promise(r => setTimeout(r, 10_000));
+}
 console.log(`[smoke] /health ok (${health.rooms} rooms, ${health.players} players)`);
 
 const page = await fetch(client).catch(e => fail(`client: ${e.message}`));
