@@ -4,7 +4,8 @@
 # lint     — ESLint over the whole repo (includes the determinism rules)
 # shared   — unit tests (node:test)
 # server   — unit tests (node:test)
-# client   — unit tests (node:test) + full Vite build
+# client   — unit tests (node:test) + full Vite build + the browser smoke
+#            (headless Chrome plays a round and two monster fights against a real server)
 # infra    — Bicep build + lint
 
 name: Checks
@@ -68,7 +69,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: client/package-lock.json
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
       - run: npm ci
         working-directory: client
       - run: npm test
@@ -77,8 +80,24 @@ jobs:
         run: npm run build
         working-directory: client
         env:
-          # Placeholder — only needs to be a valid string for the build to succeed
+          # The server the browser smoke starts next, on the runner
           VITE_SERVER_URL: http://localhost:5200
+      - run: npm ci
+        working-directory: server
+      # Headless Chrome (on the runner) plays the build against a real server (M5).
+      - name: Browser smoke
+        run: |
+          (cd server && CLIENT_ORIGINS=http://localhost:4173 node index.js &)
+          cd client
+          npx vite preview --port 4173 --strictPort &
+          npm run smoke:browser -- http://localhost:4173/ browser-smoke.png
+      - name: Browser smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-smoke
+          path: client/browser-smoke.png
+          if-no-files-found: ignore
 
   infra:
     name: Infra — Bicep build + lint

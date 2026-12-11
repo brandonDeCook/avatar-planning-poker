@@ -33,5 +33,9 @@ Never loosen a test, delete a failing one or add `.skip` to make CI green.
   (each tab is a separate player; a reload keeps your seat).
 - `?server=<url>` points the client at another server; `?lite` draws cheaper.
 - `npm run smoke -- <server> <client>` (client/) against any running pair.
+- `npm run smoke:browser -- <client url>` (client/): headless Chrome plays
+  two players through a round (one card typed, one clicked) and two monster
+  fights in different rooms, failing on any page error or a runaway frame
+  loop. CI runs it on the build against a server on the runner.
 - Headless Chrome only draws the tab that's in front: when screenshotting
   several players, bring the one you're watching to the front first.

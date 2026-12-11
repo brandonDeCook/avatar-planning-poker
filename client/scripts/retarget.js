@@ -39,14 +39,14 @@ const worldPos = o => o.getWorldPosition(new THREE.Vector3());
  * Sets `target`'s bones to their rest turned so each points along its
  * Mixamo twin (in `source`, at rest). Returns each bone's world rotation then.
  */
-function alignRest(source, target, reverse) {
+function alignRest(source, target, reverse, aim) {
   target.updateMatrixWorld(true);
   source.updateMatrixWorld(true);
   const aligned = new Map();
   target.traverse((bone) => {
     const twin = reverse.get(bone.name);
     if (twin) {
-      const childName = AIM[bone.name] ?? bone.children.find(c => reverse.has(c.name))?.name;
+      const childName = aim[bone.name] ?? bone.children.find(c => reverse.has(c.name))?.name;
       const child = childName && byName(target, childName);
       const twinChild = child && reverse.get(child.name);
       if (child && twinChild) {
@@ -70,20 +70,22 @@ function alignRest(source, target, reverse) {
 /**
  * `clip` (on `source`, a Mixamo skeleton loaded by FBXLoader) as a clip for
  * `target` (our skeleton, at rest), sampled `fps` times a second. Tracks:
- * every mapped bone's rotation and the pelvis's position.
+ * every mapped bone's rotation and the hips' position. Another skeleton (a
+ * monster's) names its own bones: `map` (Mixamo's → its), `aim` (as AIM) and
+ * `hips`. `inPlace`: the hips keep their height but not their steps.
  */
-export function retarget({ source, clip, target, name, fps = 30 }) {
+export function retarget({ source, clip, target, name, fps = 30, map = BONE_MAP, aim = AIM, hips: hipsName = 'pelvis', inPlace = false }) {
   const reverse = new Map();
-  for (const [mixamo, ours] of Object.entries(BONE_MAP)) {
+  for (const [mixamo, ours] of Object.entries(map)) {
     const twin = byName(source, `mixamorig${mixamo}`);
     if (twin && byName(target, ours)) reverse.set(ours, twin);
   }
   const rig = target.clone(true);
   const sourceRest = new Map([...reverse].map(([ours, twin]) => [ours, (source.updateMatrixWorld(true), worldQuat(twin))]));
-  const hips = reverse.get('pelvis');
+  const hips = reverse.get(hipsName);
   const hipsRest = worldPos(hips);
-  const aligned = alignRest(source, rig, new Map([...reverse].map(([ours, twin]) => [ours, twin])));
-  const pelvis = byName(rig, 'pelvis');
+  const aligned = alignRest(source, rig, new Map([...reverse].map(([ours, twin]) => [ours, twin])), aim);
+  const pelvis = byName(rig, hipsName);
   const pelvisRest = worldPos(pelvis);
   const scale = pelvisRest.y / hipsRest.y;
 
@@ -117,9 +119,10 @@ export function retarget({ source, clip, target, name, fps = 30 }) {
     });
     // The hips' movement, scaled to our height, in the pelvis's parent's space.
     const moved = worldPos(hips).sub(hipsRest).multiplyScalar(scale).add(pelvisRest);
+    if (inPlace) moved.set(pelvisRest.x, moved.y, pelvisRest.z);
     positions.push(...pelvis.parent.worldToLocal(moved).toArray());
   }
   const tracks = [...rotations].map(([bone, values]) => new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, values));
-  tracks.push(new THREE.VectorKeyframeTrack('pelvis.position', times, positions));
+  tracks.push(new THREE.VectorKeyframeTrack(`${hipsName}.position`, times, positions));
   return new THREE.AnimationClip(name, clip.duration, tracks);
 }

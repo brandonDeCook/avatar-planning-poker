@@ -36,6 +36,20 @@ down, then turning them over together. You see it through your own eyes.
 - 2026-12-10 (M4.6): **livelier scenes**. The tavern has a **waitress**
   and **stars** out of its windows; outdoors has **bugs** and **birds**
   flying over now and then (below).
+- 2026-12-11 (M4.7): **monster fights**. Now and then a monster interrupts:
+  a big **orc** bursts in at the tavern's door, a **dragon** circles over
+  the clearing. The table **votes** to fight it; a fight is a JRPG boss
+  battle with an **active time battle** like Final Fantasy VIII's (a gauge
+  fills, then you pick a command), **roles dealt at random** (fighter,
+  healer, mage, tank), the camera in a JRPG's battle view and the **table
+  gone** to make room. The user's choices: it turns up **at random and the
+  host can summon it**; a fight lasts **about 2–3 minutes**; a lost vote
+  sends it away, losing the fight is **just funny** (everyone faints, then
+  wakes up back at the table), winning is a **victory dance**. The monsters
+  are the user's: an **orc warrior** with an axe and a **bone dragon**
+  glowing cyan, cut down so they cost little to draw (the user: "reduce its
+  performance impact"). Mixamo clips for the fight's moves and the orc's
+  (the user: use Mixamo for new animations). Numbers below.
 
 ## The scenes
 
@@ -247,3 +261,71 @@ The character editor groups controls into Appearance, Clothes and Accessories
 tabs beside a persistent preview, on its own step after joining or hosting;
 on small screens Back and Take a seat stay pinned to the bottom. Colour choices have a selected marker, and tabs support arrow
 keys, Home and End.
+
+## Monsters
+
+The rules are `shared/battle.js` (pure: the clock and the dice come in), the
+timings `EVENT` in `shared/constants.js`; the server runs both (room.js),
+ticking a room with a monster in it every 200 ms. The clients only draw it
+(client/src/render/battleView.js, ui/battleHud.js).
+
+**Turning up.** When the host settles an estimate, a monster turns up 12 %
+of the time, never within 3 rounds of the last one; the host can also
+summon it from the settings (any time but during a reveal's countdown). The
+tavern gets the **Orc Brute**, outdoors the **Bone Dragon**. While it's
+there, the round waits: no cards, story or settings.
+
+**The vote.** 20 s: ⚔️ Fight! or Let it go. A majority of the votes cast
+fights; a tie, or nobody voting, lets it go (it leaves, 5 s). Everyone
+seated and connected fights; whoever turns up later watches.
+
+**The fight.** 4 s for the party to take their places (the table is put
+away, the camera swings round to a JRPG's battle view), then the gauges
+run. Roles are dealt from fighter, healer, mage, tank, fighter, healer,
+mage, tank, fighter, mage (the first one per hero, shuffled between them),
+so a party of four has one of each.
+
+| Role | HP | Gauge (s) | Commands |
+|---|---|---|---|
+| ⚔️ Fighter | 210 | 4.5 | Attack 62, Power Strike 145 (every 3rd turn), Defend, Potion |
+| ✚ Healer | 170 | 4.8 | Attack 24, Cure 45 %, Cura 25 % to all (every 3rd turn), Raise 40 % (every 4th), Defend, Potion |
+| 🔥 Mage | 160 | 5.2 | Attack 24, Fire 82, Thunder 175 (every 3rd turn), Defend, Potion |
+| 🛡️ Tank | 300 | 5.6 | Attack 42, Provoke (its next 2 blows at one hero are at you), Shield Wall (its next blow does half, to everyone; every 4th turn), Defend, Potion |
+
+Every gauge fills ±8 % at random. Defend halves the blows on you till your next turn; a tank takes
+25 % less of every blow; a Potion heals half (two a fight). Damage rolls
+±10 %; a physical blow is critical 12 % of the time (×1.5). Nobody's turn
+is taken for them (the user, 2026-12-11): a full gauge waits until you
+pick a command, even if you've left (the monster keeps swinging).
+
+| Monster | Gauge (s, 4 heroes) | Moves (weight) | Wind-up |
+|---|---|---|---|
+| Orc Brute | 4.2 | Axe Chop 62 at one (5), Ground Stomp 30 at all (2) | Winds Up (1.4), then Crushing Blow 165 at one |
+| Bone Dragon | 4.4 | Rending Claw 58 at one (5), Tail Slam 26 at all (2) | Takes a Deep Breath (1.4), then Soulfire 80 at all |
+
+A wind-up shows who it's aimed at, time for a Provoke or a Shield Wall.
+Its hit points are the party's threat (fighter 1,700, mage 1,750, tank 300,
+healer 250, rounded to 10), so any party fights about as long. A bigger
+party is more to swing at: the monster's gauge is √(4/n) times as long,
+its blows at one hero √(n/4) times as hard, at everyone √(4/n) times, and
+by party size ×0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15. At half its
+hit points it **enrages**: its gauge 20 % quicker. The balance sim (40
+fights per monster per party size, 1–10 heroes, playing sensibly) wins at
+least 70 % of the time, the median fight 100–170 s (about 115–140 s).
+
+**The end.** Everyone down: they faint, and 8 s later they wake up at the
+table. The monster beaten: it falls, the party dances, 8 s. Then the round
+carries on where it was.
+
+**What you see.** The orc (2.8 m tall) walks in at the door and stops
+inside it; the dragon (7.8 m nose to tail) circles over the clearing while
+you vote, the camera looking up at it, then swoops down and lands across
+the clearing to fight. In the fight the party stands in rows of up to five,
+the monster across from them (heroes swing from 2.3 m off the orc's middle,
+4.8 m off the dragon's): fighters and tanks run in and swing, mages throw fire
+or call down lightning, healers' spells sparkle green, numbers pop up, and
+the screen shakes on the big blows. At the bottom, a Final Fantasy-blue
+party window (each hero's role, hit points and gauge) and your commands
+(number keys pick them; Esc backs out of picking a target). Its sounds load
+the first time a monster turns up, and so do its animations (Mixamo,
+docs/assets.md).

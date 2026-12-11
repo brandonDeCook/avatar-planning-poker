@@ -19,7 +19,7 @@ const profile = loadProfile();
 const audio = createAudio();
 // The avatar picker (one preview renderer), on the title's second step.
 const picker = createLookPicker();
-const view = createTableView(document.getElementById('world'), { onStory: () => hud.openStory(), lite: params.has('lite') || (!params.has('full') && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900) });
+const view = createTableView(document.getElementById('world'), { onStory: () => hud.openStory(), onSound: name => audio.play(name), lite: params.has('lite') || (!params.has('full') && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900) });
 const status = document.getElementById('status');
 
 let inRoom = false;
@@ -55,6 +55,7 @@ const conn = createConnection(serverUrl(window.location.href), {
       hud.show();
       setRoomInUrl(state.code);
     }
+    if (state.event) audio.loadBattle();
     hud.setState(state);
     view.setState(state);
     audio.setScene(state.scene);

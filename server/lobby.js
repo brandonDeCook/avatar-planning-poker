@@ -2,7 +2,8 @@ import { EMPTY_ROOM_SECONDS } from '../shared/protocol.js';
 import { createRoom } from './room.js';
 
 // Every open room, by code, and which room each rejoin token belongs to.
-// `pick(n)` (a random 0…n-1) and `makeToken()` come in so tests are exact.
+// `pick(n)` (a random 0…n-1), `makeToken()` and the rooms' dice `rand()`
+// (0–1: monsters, battles) come in so tests are exact.
 
 /** No 0/O, 1/I/L: codes get read out on calls. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -12,7 +13,7 @@ export function normalizeCode(raw) {
   return typeof raw === 'string' ? raw.trim().toUpperCase() : '';
 }
 
-export function createLobby({ pick, makeToken }) {
+export function createLobby({ pick, makeToken, rand = Math.random }) {
   const rooms = new Map();
   /** token → { code, id } */
   const tokens = new Map();
@@ -44,7 +45,7 @@ export function createLobby({ pick, makeToken }) {
     rooms,
 
     create(id, { name, avatar, deck, scene, spectator }) {
-      const room = createRoom({ code: newCode(), deck, scene });
+      const room = createRoom({ code: newCode(), deck, scene, rand });
       const seated = seat(room, id, { name, avatar, spectator });
       if (seated.room) rooms.set(room.code, room);
       return seated;

@@ -102,5 +102,8 @@ export function createConnection(url, { room = null, onState, onError, onEmote, 
     settings: p => send(EVENTS.SETTINGS, p),
     emote: emote => send(EVENTS.EMOTE, { emote }),
     paper: target => send(EVENTS.PAPER, { target }),
+    summon: () => send(EVENTS.SUMMON),
+    fight: fight => send(EVENTS.FIGHT, { fight }),
+    command: (skill, target) => send(EVENTS.COMMAND, { skill, target }),
   };
 }

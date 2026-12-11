@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_HISTORY, MAX_PEOPLE } from '../../shared/constants.js';
+import { EVENT, MAX_HISTORY, MAX_PEOPLE } from '../../shared/constants.js';
 import { REJOIN_SECONDS } from '../../shared/protocol.js';
 import { createRoom } from '../room.js';
 
-/** A room with `n` seated (p0 hosts), voting on a story unless `story` is empty. */
-function room(n = 3, story = 'Login page') {
-  const r = createRoom({ code: 'ABCDE', deck: 'fibonacci', scene: 'tavern' });
+/** A room with `n` seated (p0 hosts), voting on a story unless `story` is empty. Its dice never bring a monster unless `rand` says. */
+function room(n = 3, story = 'Login page', rand = () => 0.99) {
+  const r = createRoom({ code: 'ABCDE', deck: 'fibonacci', scene: 'tavern', rand });
   for (let i = 0; i < n; i++) r.join({ id: `p${i}`, token: `t${i}`, name: `P${i}` });
   if (n && story) r.story('p0', story);
   return r;
@@ -259,4 +259,126 @@ test('paper balls only target another connected seated player still thinking', (
   r.rejoin('p2');
   r.requestReveal('p0', 0);
   assert.equal(r.canThrow('p0', 'p2'), false);
+});
+
+// Monsters (shared/constants.js EVENT; the fight itself: shared/test/battle.test.js).
+
+/** A room whose dice always bring a monster after an estimate, voting on its first story. */
+function haunted(n = 3) {
+  return room(n, 'Login page', () => 0);
+}
+
+test('now and then a monster turns up as the host settles an estimate, never soon after the last', () => {
+  const r = haunted(2);
+  r.vote('p0', '3');
+  r.reveal('p0');
+  assert.equal(r.estimate('p0', '3', 1000), true);
+  assert.equal(r.event.phase, 'vote');
+  assert.equal(r.event.monster, 'orc');
+  assert.equal(r.event.endsAt, 1000 + EVENT.voteMs);
+  // It leaves (nobody fights); the next ones wait EVENT.gap rounds.
+  r.tickEvent(1000 + EVENT.voteMs);
+  assert.equal(r.event.result, 'declined');
+  r.tickEvent(1e9);
+  assert.equal(r.event, null);
+  for (let i = 0; i < EVENT.gap; i++) {
+    r.story('p0', `Story ${i}`);
+    r.estimate('p0', null, 2e9);
+    assert.equal(r.event, null);
+  }
+  r.story('p0', 'One more');
+  r.estimate('p0', null, 3e9);
+  assert.equal(r.event?.phase, 'vote');
+});
+
+test('the host can summon one, except mid-reveal; the scene picks the monster', () => {
+  const r = room(2);
+  assert.equal(r.summon('p1', 0), 'bad-request');
+  r.vote('p0', '5');
+  r.requestReveal('p0', 0);
+  assert.equal(r.summon('p0', 0), 'bad-request');
+  r.cancelReveal('p0');
+  r.configure('p0', { scene: 'outside' });
+  assert.equal(r.summon('p0', 0), true);
+  assert.equal(r.event.monster, 'dragon');
+  assert.equal(r.summon('p0', 0), 'bad-request', 'one at a time');
+});
+
+test('while a monster is here the round waits', () => {
+  const r = room(2);
+  r.summon('p0', 0);
+  assert.equal(r.vote('p1', '3'), 'bad-request');
+  assert.equal(r.requestReveal('p0', 0), 'bad-request');
+  assert.equal(r.story('p0', 'Other'), 'bad-request');
+  assert.equal(r.estimate('p0', null, 0), 'bad-request');
+  assert.equal(r.revote('p0'), 'bad-request');
+  assert.equal(r.configure('p0', { scene: 'outside' }), 'bad-request');
+  assert.equal(r.profile('p1', { spectator: true }), 'bad-request');
+  assert.equal(r.canThrow('p0', 'p1'), false);
+});
+
+test('the table votes: a majority fights, a tie lets it go, and everyone in settles it early', () => {
+  const tie = room(2);
+  tie.summon('p0', 0);
+  tie.fight('p0', true, 10);
+  assert.equal(tie.event.phase, 'vote');
+  tie.fight('p1', false, 20);
+  assert.equal(tie.event.phase, 'over');
+  assert.equal(tie.event.result, 'declined');
+  assert.equal(tie.event.until, 20 + EVENT.leaveMs);
+
+  const r = room(3);
+  r.join({ id: 'w', token: 'tw', name: 'Watcher', spectator: true });
+  r.summon('p0', 0);
+  assert.equal(r.fight('w', true, 5), 'no-seat', 'watchers watch');
+  r.fight('p0', true, 5);
+  r.fight('p1', true, 6);
+  r.fight('p1', false, 7);
+  r.fight('p1', true, 8);
+  assert.deepEqual(r.view('p0').event.votes, { fight: ['p0', 'p1'], flee: [] });
+  assert.equal(r.tickEvent(EVENT.voteMs - 1), false);
+  assert.equal(r.tickEvent(EVENT.voteMs), true);
+  assert.equal(r.event.phase, 'battle');
+  assert.deepEqual(r.event.battle.heroes.map(h => h.id), ['p0', 'p1', 'p2'], 'everyone at the table fights, voted or not');
+  assert.equal(r.event.startsAt, EVENT.voteMs + EVENT.introMs);
+});
+
+test('the fight: commands once it starts, the monster\'s turns on the tick, then back to the table', () => {
+  const r = room(2);
+  r.summon('p0', 0);
+  r.fight('p0', true, 0);
+  r.fight('p1', true, 0);
+  const { battle, startsAt } = r.event;
+  const hero = battle.heroes[0];
+  assert.equal(r.command(hero.id, { skill: 'attack' }, startsAt - 1), 'bad-request');
+  assert.equal(r.command(hero.id, { skill: 'attack' }, hero.readyAt), true);
+  assert.ok(battle.hp < battle.maxHp);
+  assert.equal(r.command(hero.id, { skill: 'attack' }, hero.readyAt - 1), 'bad-request', 'not ready again yet');
+  assert.equal(r.tickEvent(battle.readyAt), true);
+  assert.equal(battle.log.at(-1).actor, 'monster');
+
+  battle.hp = 1;
+  const at = Math.max(hero.readyAt, 0);
+  r.command(hero.id, { skill: 'attack' }, at);
+  assert.equal(r.event.phase, 'over');
+  assert.equal(r.event.result, 'won');
+  assert.equal(r.view('p1').event.result, 'won');
+  assert.equal(r.tickEvent(at + EVENT.overMs - 1), false);
+  assert.equal(r.tickEvent(at + EVENT.overMs), true);
+  assert.equal(r.event, null);
+  assert.equal(r.view('p0').event, null);
+  assert.equal(r.story('p0', 'Back to work'), true);
+});
+
+test('someone who drops mid-fight just stands there: nobody takes their turn', () => {
+  const r = room(2);
+  r.summon('p0', 0);
+  r.fight('p0', true, 0);
+  r.fight('p1', true, 0);
+  const { battle } = r.event;
+  battle.readyAt = 1e12;
+  r.drop('p1', 100);
+  const p1 = battle.heroes.find(h => h.id === 'p1');
+  assert.equal(r.tickEvent(p1.readyAt + 60000), false);
+  assert.ok(!battle.log.some(e => e.actor === 'p1'));
 });

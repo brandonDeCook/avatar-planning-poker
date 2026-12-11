@@ -5,9 +5,9 @@ or outdoors), play cards face down, reveal together.
 
 ## Stack (same as Nightfall Keep)
 - **Frontend**: Three.js 0.187 (JavaScript, ES modules) + Vite in `/client` (dev port 3200)
-- **Backend**: Node.js 22 + Express + Socket.IO in `/server` (dev port 5200), event-driven (no tick loop)
-- **Shared**: `/shared`: protocol.js (events), decks.js (cards, summaries), avatar.js (avatar data, name cleaning), constants.js (limits, scenes, emotes)
-- **Assets**: Quaternius Universal characters/outfits/animations + Fantasy Props, Medieval Village and Stylized Nature MegaKits, all CC0, plus the user's Mixamo clips retargeted onto that skeleton (scripts/retarget.js) (docs/assets.md). `client/scripts/import-assets.js` turns art/raw/ into the committed `client/public/models/`
+- **Backend**: Node.js 22 + Express + Socket.IO in `/server` (dev port 5200), event-driven (a 200 ms tick only for rooms with a monster fight in them)
+- **Shared**: `/shared`: protocol.js (events), decks.js (cards, summaries), avatar.js (avatar data, name cleaning), constants.js (limits, scenes, emotes, monster events), battle.js (the monster fight, pure)
+- **Assets**: Quaternius Universal characters/outfits/animations + Fantasy Props, Medieval Village and Stylized Nature MegaKits, all CC0, plus the user's Mixamo clips retargeted onto that skeleton (scripts/retarget.js) and the monsters (the user's orc warrior and bone dragon packs, cut down by the importer) (docs/assets.md). `client/scripts/import-assets.js` turns art/raw/ into the committed `client/public/models/`
 - **Tests**: `node --test` in every package
 - **Deploy**: client → Azure Static Web App, server → Azure App Service, Bicep in `/infra`, GitHub Actions
 
@@ -21,8 +21,8 @@ or outdoors), play cards face down, reveal together.
 
 ## Project structure
 ```
-/client   src/main.js (game or ?gallery), game.js (wiring), net/connection.js (socket, rejoin token), ui/ (title, hud, format, profile, dom),
-          render/ (tableView: the room in first person; scenes: tavern + outdoors; avatarModel: a real avatar;
+/client   src/main.js (game or ?gallery), game.js (wiring), net/connection.js (socket, rejoin token), ui/ (title, hud, battleHud, format, profile, dom),
+          render/ (tableView: the room in first person; scenes: tavern + outdoors; avatarModel: a real avatar; battleView: the monster fight;
           avatarPreview: the title's turntable; models: loading; seats: layout; cardFace, labels), gallery.js
           scripts/import-assets.js + asset-list.js (art/raw/ → public/models/)
 /server   app.js (transport, rate limits, per-player views), lobby.js (codes, tokens, cleanup), room.js (the rules, pure)

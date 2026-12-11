@@ -2,7 +2,7 @@
 // (client/src/net/connection.js) can't drift apart. Bump PROTOCOL_VERSION
 // whenever a payload changes shape; the client refuses a server that differs.
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 export const EVENTS = {
   /** server → client on connect: `{ protocol }` */
@@ -23,6 +23,10 @@ export const EVENTS = {
    * server → client: room view plus serverNow (ms). round.phase is 'waiting'
    * (for the host's story), 'voting' or 'revealed'; round.revealAt is null or
    * the countdown deadline; history lists the stories estimated so far.
+   * event is null or a monster: { monster, phase ('vote', 'battle', 'over'),
+   * endsAt (the vote's deadline), votes: { fight: [ids], flee: [ids] },
+   * startsAt (the battle's gauges start), battle (shared/battle.js), result
+   * ('declined', 'won', 'lost'), until (back to the table) }.
    */
   STATE: 'room:state',
   /** server → client: `{ reason: 'no-room' | 'full' | 'bad-request' | 'no-seat' }` */
@@ -43,6 +47,14 @@ export const EVENTS = {
   ESTIMATE: 'round:estimate',
   /** client → server (host): `{ deck?, scene? }`, between rounds only for the deck */
   SETTINGS: 'room:settings',
+
+  // Monster events (shared/battle.js; docs/game-design.md, "Monsters").
+  /** client → server (host): `{}`, a monster turns up now */
+  SUMMON: 'event:summon',
+  /** client → server: `{ fight }` (true or false), your vote while it's up */
+  FIGHT: 'event:vote',
+  /** client → server: `{ skill, target? }`, your command once your gauge is full (target: a hero's id, for Cure, Raise, Potion) */
+  COMMAND: 'battle:act',
 
   // Reactions: passed straight on to everyone in the room, never stored.
   /** client → server: `{ emote }` (EMOTES); server → client: `{ from, emote }` */

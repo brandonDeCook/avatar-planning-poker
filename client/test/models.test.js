@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BODIES, DEFAULT_AVATAR, HAIRSTYLES, HEADWEAR, NECKWEAR, OUTFIT_COLORS, SHOULDERS, STYLES, TOPS } from '../../shared/avatar.js';
 import { CLAP, CLIPS, EMOTE_CLIPS, visibleParts } from '../src/render/avatarModel.js';
-import { MIXAMO } from '../scripts/asset-list.js';
+import { BATTLE_MIXAMO, MIXAMO, MONSTER_FILES } from '../scripts/asset-list.js';
+import { ACTS, CLIP, LOOKS } from '../src/render/battleView.js';
 
 // The imported models (scripts/import-assets.js) against the code that uses
 // them: a renamed part, a dropped clip or a missing piece fails here, not as
@@ -15,13 +16,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MODELS = join(HERE, '..', 'public', 'models');
 const manifest = JSON.parse(readFileSync(join(MODELS, 'manifest.json'), 'utf8'));
 
-/** Everything the game downloads for a room (MB): with the full outfit kit (both bodies carry all five styles). */
+/** Everything the game downloads for a room (MB): with the full outfit kit (both bodies carry all five styles), but not the monsters. */
 const BUDGET_MB = 18;
 
 test('every file the manifest names is on disk', () => {
   const files = [
     ...Object.values(manifest.characters).map(c => c.file),
-    manifest.anims.file, manifest.mixamo.file,
+    manifest.anims.file, manifest.mixamo.file, manifest.battle.file,
+    ...Object.values(manifest.monsters).map(m => m.file),
     manifest.props.file, manifest.village.file, manifest.nature.file,
     ...Object.values(manifest.outfits).flat().map(o => o.file),
   ];
@@ -64,6 +66,32 @@ test('every clip the game plays was imported', () => {
   assert.ok(manifest.mixamo.bytes < 1e6);
 });
 
+test('every clip and weapon the monster fight uses was imported', () => {
+  const clips = { ...manifest.anims.clips, ...manifest.mixamo.clips, ...manifest.battle.clips };
+  // Each move's last choice is the library's: the fight still plays before (or without) its own clips.
+  for (const [move, choices] of Object.entries(ACTS)) {
+    for (const [clip] of choices) assert.ok(clips[clip], `${move}: ${clip}`);
+    assert.ok(manifest.anims.clips[choices.at(-1)[0]], `${move} falls back to the library`);
+  }
+  for (const clip of Object.values(CLIP)) assert.ok(clips[clip], clip);
+  for (const clip of Object.keys(BATTLE_MIXAMO)) assert.ok(manifest.battle.clips[clip], clip);
+  assert.ok(manifest.props.pieces.Sword_Bronze);
+  // Loaded only when a monster turns up, but not a big wait then either.
+  assert.ok(manifest.battle.bytes < 1e6);
+});
+
+test('each monster is in, small, and has the clips its fight plays', () => {
+  for (const key of Object.keys(MONSTER_FILES)) {
+    const { clips, triangles, bytes } = manifest.monsters[key];
+    // The packs' own are 4–14 k triangles and 15 MB of pictures: cut down for a meeting's laptops and phones.
+    assert.ok(triangles < 8000, `${key}: ${triangles} triangles`);
+    assert.ok(bytes < 1.2e6, `${key}: ${bytes} bytes`);
+    // A missing hit or death is drawn without (it's skipped, or it topples); the rest it needs.
+    const { idle, walk, attack, attack2, windup } = LOOKS[key].names;
+    for (const clip of [idle, walk, attack, attack2, windup, ...Object.keys(LOOKS[key].lands)]) assert.ok(clips[clip], `${key}: ${clip}`);
+  }
+});
+
 test('every style has all its colour pictures', () => {
   for (const style of STYLES) assert.equal(manifest.outfits[style]?.length, OUTFIT_COLORS, style);
 });
@@ -84,7 +112,10 @@ test(`the models fit the download budget (${BUDGET_MB} MB)`, () => {
   let bytes = 0;
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) walk(join(dir, entry.name));
+      // The monsters come only when one turns up, and have their own limit (above).
+      if (entry.isDirectory()) {
+        if (entry.name !== 'monsters') walk(join(dir, entry.name));
+      }
       else bytes += statSync(join(dir, entry.name)).size;
     }
   };

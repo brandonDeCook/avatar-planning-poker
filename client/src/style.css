@@ -231,6 +231,65 @@ input, select {
   .bottom { bottom: 8px; }
 }
 
+/* The monster fight (ui/battleHud.js): parchment for the monster and the
+   messages, the classic JRPG blue window for the party and your commands. */
+.battleHud { position: absolute; inset: 0; pointer-events: none; }
+.battleHud .panel, .battleHud button { pointer-events: auto; }
+.monsterVote { position: absolute; top: calc(var(--below-top, 56px) + 28px); left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 14px 18px; display: grid; gap: 10px; text-align: center; animation: appear 0.35s ease-out; }
+.monsterVote p { margin: 0; }
+.monsterTitle { font-family: 'Lilita One', sans-serif; font-weight: 400; font-size: 1.5rem; color: #8a1f12; }
+.voteButtons { display: flex; gap: 12px; justify-content: center; }
+.voteButtons .chosen { outline: 3px solid var(--good); outline-offset: 3px; }
+.voteClock { font-weight: 600; }
+.bossBar { position: absolute; top: calc(var(--below-top, 56px) + 18px); left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 24px)); padding: 6px 12px 9px; display: grid; gap: 5px; }
+.bossName { display: flex; gap: 8px; align-items: center; }
+.bossName strong { font-family: 'Lilita One', sans-serif; font-weight: 400; font-size: 1.2rem; }
+.enraged, .charging { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #fff; background: #b0352b; border-radius: 999px; padding: 1px 8px; }
+.charging { background: #c46a00; animation: nudge 0.8s ease-in-out infinite; }
+.hpBar { height: 14px; border: 2px solid var(--ink); border-radius: 8px; background: #3a2a22; overflow: hidden; }
+.hpBar span { display: block; height: 100%; background: linear-gradient(#ec6a5c, #a8281c); transition: width 0.4s; }
+.battleMessage { position: absolute; top: calc(var(--below-top, 56px) + 80px); left: 50%; transform: translateX(-50%); padding: 6px 16px; margin: 0; font-weight: 600; text-align: center; width: max-content; max-width: calc(100% - 24px); pointer-events: none !important; }
+.battleBottom { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 10px; align-items: flex-end; justify-content: center; }
+.partyWindow, .battleHud .commands { background: linear-gradient(#3d55b5, #1a2466); color: #fff; border-color: #0b1030; }
+.partyWindow { padding: 8px 12px; display: grid; gap: 3px; width: min(420px, 100%); }
+.partyRow { display: grid; grid-template-columns: 1.5em minmax(0, 1fr) 5.2em 96px; gap: 8px; align-items: center; font-weight: 600; text-shadow: 0 1px 0 #0b1030; }
+.partyRow .heroName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.partyRow .heroHp { text-align: right; font-variant-numeric: tabular-nums; }
+.partyRow .heroHp small { opacity: 0.7; }
+.partyRow.me .heroName { color: #ffe398; }
+.partyRow.low .heroHp { color: #ffd54a; }
+.partyRow.down { opacity: 0.6; }
+.partyRow.down .heroHp { color: #ff8a80; }
+.atb { height: 10px; border: 2px solid #0b1030; border-radius: 6px; background: #0b1030; overflow: hidden; }
+.atb span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #b08a1c, #ffe36b); }
+.atb.full span { background: #fff6a8; box-shadow: 0 0 8px #fff36b; }
+.battleHud .commands { padding: 8px; display: grid; gap: 4px; min-width: 180px; max-height: 52vh; overflow-y: auto; }
+.battleHud .commands .label { color: #cfd8ff; opacity: 1; }
+.battleHud .command { display: flex; gap: 8px; align-items: center; text-align: left; color: #fff; background: rgba(255, 255, 255, 0.08); border-color: #0b1030; box-shadow: 0 2px 0 #0b1030; font-weight: 600; }
+.battleHud .command:hover:not(:disabled), .battleHud .command:focus-visible { background: rgba(255, 255, 255, 0.22); }
+.battleHud .command.main { background: rgba(255, 227, 152, 0.28); }
+.battleHud .command kbd { font: 600 0.72rem 'Fredoka', sans-serif; border: 2px solid #cfd8ff; border-radius: 5px; padding: 0 4px; min-width: 1.4em; text-align: center; }
+.battleHud .command .hp { opacity: 0.7; font-size: 0.8rem; }
+.battleHud .commands .link { color: #cfd8ff; }
+.battleNote { margin: 0; padding: 8px 12px; }
+.battleResult { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); padding: 16px 28px; display: grid; gap: 4px; text-align: center; animation: appear 0.35s ease-out; }
+.battleResult strong { font-family: 'Lilita One', sans-serif; font-weight: 400; font-size: 2.4rem; }
+.battleResult p { margin: 0; }
+@keyframes appear { from { opacity: 0; } }
+.battleResult + .partyWindow { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); }
+@media (max-width: 640px) {
+  .monsterVote, .bossBar { top: calc(var(--below-top, 56px) + 8px); }
+  .monsterTitle { font-size: 1.25rem; }
+  .battleMessage { top: calc(var(--below-top, 56px) + 62px); font-size: 0.9rem; }
+  .battleBottom { left: 8px; right: 8px; bottom: 8px; flex-direction: column; align-items: stretch; gap: 6px; }
+  .partyWindow { width: auto; padding: 6px 10px; }
+  .partyRow { grid-template-columns: 1.4em minmax(0, 1fr) 4.6em 64px; gap: 6px; font-size: 0.9rem; }
+  .battleHud .commands { grid-template-columns: 1fr 1fr; min-width: 0; }
+  .battleHud .commands .label { grid-column: 1 / -1; }
+  .battleNote { text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) { .charging, .monsterVote, .battleResult { animation: none; } .hpBar span { transition: none; } }
+
 /* ?gallery */
 #title:has(.gallery) { display: block; inset: 12px auto auto 12px; padding: 0; background: none; width: 240px; bottom: auto; right: auto; }
 .gallery { padding: 14px; display: grid; gap: 8px; }

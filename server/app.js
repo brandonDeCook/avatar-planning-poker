@@ -25,6 +25,8 @@ const LIMITS = {
   other: { rate: 3, burst: 8 },
 };
 const MAX_DROPPED = 100;
+/** How often (ms) a room with a monster in it moves on: the vote's deadline, the monster's turns. */
+const EVENT_TICK_MS = 200;
 
 /** Token buckets per kind of message; `allow(kind, now)` says whether one more fits. */
 export function rateLimiter(limits = LIMITS) {
@@ -47,11 +49,11 @@ export function rateLimiter(limits = LIMITS) {
   };
 }
 
-export function createPokerServer({ clientOrigins, now = () => Date.now(), sweepMs = 1000 }) {
+export function createPokerServer({ clientOrigins, now = () => Date.now(), sweepMs = 1000, rand = Math.random }) {
   const app = express();
   const httpServer = createServer(app);
   const io = new Server(httpServer, { cors: { origin: clientOrigins }, maxHttpBufferSize: MAX_MESSAGE_BYTES });
-  const lobby = createLobby({ pick: n => randomInt(n), makeToken: () => randomUUID() });
+  const lobby = createLobby({ pick: n => randomInt(n), makeToken: () => randomUUID(), rand });
   /** socket.id → { room, id } */
   const seats = new Map();
   const reveals = new Map();
@@ -160,8 +162,11 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
     on(EVENTS.REVEAL, () => act((room, id) => room.requestReveal(id, now())));
     on(EVENTS.CANCEL, () => act((room, id) => room.cancelReveal(id)));
     on(EVENTS.REVOTE, () => act((room, id) => room.revote(id)));
-    on(EVENTS.ESTIMATE, ({ card }) => act((room, id) => room.estimate(id, card === null || card === undefined ? null : String(card))));
+    on(EVENTS.ESTIMATE, ({ card }) => act((room, id) => room.estimate(id, card === null || card === undefined ? null : String(card), now())));
     on(EVENTS.SETTINGS, p => act((room, id) => room.configure(id, { deck: p.deck, scene: p.scene })));
+    on(EVENTS.SUMMON, () => act((room, id) => room.summon(id, now())));
+    on(EVENTS.FIGHT, ({ fight }) => act((room, id) => room.fight(id, fight === true, now())));
+    on(EVENTS.COMMAND, ({ skill, target }) => act((room, id) => room.command(id, { skill: String(skill), target: target === undefined ? undefined : String(target) }, now())));
 
     on(EVENTS.EMOTE, ({ emote }) => {
       const at = seats.get(socket.id);
@@ -186,6 +191,11 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
     for (const room of lobby.tick(now())) broadcast(room);
   }, sweepMs);
   sweep.unref();
+  // Monsters: the vote runs out, the fight goes on between commands.
+  const events = setInterval(() => {
+    for (const room of lobby.rooms.values()) if (room.event && room.tickEvent(now())) broadcast(room);
+  }, EVENT_TICK_MS);
+  events.unref();
 
   return {
     app,
@@ -198,6 +208,7 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
     },
     close() {
       clearInterval(sweep);
+      clearInterval(events);
       for (const { timer } of reveals.values()) clearTimeout(timer);
       reveals.clear();
       return new Promise(resolve => io.close(() => resolve()));

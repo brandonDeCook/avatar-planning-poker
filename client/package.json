@@ -8,6 +8,7 @@
     "preview": "vite preview --port 3200",
     "test": "node --test test/*.test.js",
     "smoke": "node scripts/smoke.js",
+    "smoke:browser": "node scripts/browser-smoke.js",
     "import-assets": "node scripts/import-assets.js"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^0.25.0",
     "sharp": "^0.35.6",
     "vite": "^8.3.8"
   }

@@ -3,14 +3,18 @@ import { MAX_SEATS } from '../../../shared/constants.js';
 import { birds, candleFlame, fireflies, moths, nightSky, sparks } from './effects.js';
 import { piece } from './models.js';
 import { TABLE, seatPlace } from './seats.js';
+import { mergeStatic, plainGeometry } from './mergeStatic.js';
 import { createWaitress } from './waitress.js';
 
 // The two places a room meets in (the user's picks, 2026-12-10): a tavern at
 // night and a clearing in the woods at the end of the day. Each is built from
 // the kits round the same table and 12 seats (seats.js), and brings its own
-// light: `buildScene(id, models)` → { group, sky, fog, sunColor, sun, hemi,
-// ground, seat: { piece, scale, lift }, tick(dt, time, seats), dispose() },
-// `seats` being a Set of the seats taken (the waitress serves them).
+// light: `buildScene(id, models)` → { group, furniture, sky, fog, sunColor,
+// sun, hemi, ground, seat: { piece, scale, lift }, arena, tick(dt, time,
+// seats), dispose() }, `seats` being a Set of the seats taken (the waitress
+// serves them). `furniture` is the table, the chairs and what's on the
+// table: a monster fight (battleView.js) clears it away for room, and
+// `arena` says where the fight stands and where its camera goes.
 //
 // Pieces are placed by their bounds (put()), not their origins, which differ
 // from kit to kit.
@@ -44,49 +48,58 @@ function put(parent, kit, name, { x = 0, y = 0, z = 0, turn = 0, scale = 1 } = {
 
 /**
  * Many copies of kit pieces placed like put() ({ name, x, z, turn, scale }
- * each), drawn as one instanced mesh per part of each piece in each of
- * SECTORS wedges round the table: a dense forest in a few draw calls, and
- * the wedges behind you aren't drawn at all. Too far out to cast shadows on
- * the table.
+ * each), drawn as one batch per material (a BatchedMesh: every tree whose
+ * bark is the same picture in one draw call, each still skipped when it's
+ * out of view): a dense forest in a dozen draws. It was an instanced mesh
+ * per part of each piece in each of 8 wedges round the table, 255 draws.
+ * Too far out to cast shadows on the table.
  */
 function scatter(parent, kit, placements) {
-  const groups = Map.groupBy(placements, p => `${p.name}|${Math.floor(((Math.atan2(p.z, p.x) / (Math.PI * 2)) + 1) * SECTORS) % SECTORS}`);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const v = new THREE.Vector3();
-  for (const [key, list] of groups) {
-    const name = key.split('|')[0];
-    const p = piece(kit, name);
-    p.updateMatrixWorld(true);
-    const parts = [];
-    p.traverse(o => o.isMesh && parts.push({ mesh: o, local: o.matrixWorld.clone() }));
-    const meshes = parts.map(({ mesh }) => {
-      const im = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
-      im.receiveShadow = true;
-      return im;
-    });
-    list.forEach(({ x, z, turn = 0, scale = 1 }, i) => {
-      // Where put() would stand it: its bounds' centre on (x, z), its bottom on the ground.
-      p.rotation.y = turn;
-      p.scale.setScalar(scale);
-      p.position.set(0, 0, 0);
+  /** Each piece once: its parts and where they sit in it. */
+  const pieces = new Map();
+  /** material → [{ geometry, matrix }]: every copy of every part drawn with it. */
+  const byMaterial = new Map();
+  for (const { name, x, z, turn = 0, scale = 1 } of placements) {
+    if (!pieces.has(name)) {
+      const p = piece(kit, name);
       p.updateMatrixWorld(true);
-      box.setFromObject(p);
-      box.getCenter(centre);
-      m.compose(v.set(x - centre.x, -box.min.y, z - centre.z), q.setFromAxisAngle(UP, turn), _scale.setScalar(scale));
-      parts.forEach(({ local }, k) => meshes[k].setMatrixAt(i, _m.multiplyMatrices(m, local)));
-    });
-    for (const im of meshes) {
-      im.instanceMatrix.needsUpdate = true;
-      im.computeBoundingSphere();
-      parent.add(im);
+      const parts = [];
+      p.traverse(o => o.isMesh && parts.push({ mesh: o, local: o.matrixWorld.clone() }));
+      pieces.set(name, { p, parts });
+    }
+    const { p, parts } = pieces.get(name);
+    // Where put() would stand it: its bounds' centre on (x, z), its bottom on the ground.
+    p.rotation.y = turn;
+    p.scale.setScalar(scale);
+    p.position.set(0, 0, 0);
+    p.updateMatrixWorld(true);
+    box.setFromObject(p);
+    box.getCenter(centre);
+    m.compose(v.set(x - centre.x, -box.min.y, z - centre.z), q.setFromAxisAngle(UP, turn), _scale.setScalar(scale));
+    for (const { mesh, local } of parts) {
+      if (!byMaterial.has(mesh.material)) byMaterial.set(mesh.material, []);
+      byMaterial.get(mesh.material).push({ geometry: mesh.geometry, matrix: new THREE.Matrix4().multiplyMatrices(m, local) });
     }
   }
+  for (const [material, items] of byMaterial) {
+    const shapes = [...new Set(items.map(i => i.geometry))];
+    const names = ['position', 'normal', 'uv', 'color'].filter(n => shapes.every(g => g.getAttribute(n)));
+    const plain = new Map(shapes.map(g => [g, plainGeometry(g, names)]));
+    const vertices = [...plain.values()].reduce((n, g) => n + g.getAttribute('position').count, 0);
+    const indices = [...plain.values()].reduce((n, g) => n + g.index.count, 0);
+    const batch = new THREE.BatchedMesh(items.length, vertices, indices, material);
+    const ids = new Map([...plain].map(([g, flat]) => [g, batch.addGeometry(flat)]));
+    for (const g of plain.values()) g.dispose();
+    for (const { geometry, matrix } of items) batch.setMatrixAt(batch.addInstance(ids.get(geometry)), matrix);
+    batch.receiveShadow = true;
+    parent.add(batch);
+  }
 }
-const SECTORS = 8;
 const UP = new THREE.Vector3(0, 1, 0);
 const _scale = new THREE.Vector3();
-const _m = new THREE.Matrix4();
 
 /** A flame on top of candle piece `p` (at its bounds' top), added to `life` to flicker; returns where it is. */
 function light(group, life, p) {
@@ -179,7 +192,7 @@ function flame(scale = 1, power = 1) {
 /** Every light in the tavern at this much (the user's call, 2026-12-10: 15 % darker). */
 const TAVERN_LIGHT = 0.85;
 
-function tavern(group, models) {
+function tavern(group, models, top) {
   const { kits } = models;
   const { props, village } = kits;
   /** Effects that move: each has userData.tick. */
@@ -256,12 +269,12 @@ function tavern(group, models) {
   light(group, life, put(group, props, 'CandleStick', { x: -3.6, z: D - 1.5, y: 0.81 }));
 
   // On our table, low things only, off the lines between facing seats: you look across the middle.
-  light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height }));
-  light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI }));
-  put(group, props, 'Coin_Pile', { x: -0.4, z: 0.5, y: TABLE.height });
-  put(group, props, 'Mug', { x: 0.45, z: -0.55, y: TABLE.height, turn: 2 });
-  put(group, props, 'Book_Stack_1', { x: 1.7, z: -0.55, y: TABLE.height, turn: 0.4 });
-  put(group, props, 'Chalice', { x: -1.7, z: 0.55, y: TABLE.height });
+  light(top, life, put(top, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height }));
+  light(top, life, put(top, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI }));
+  put(top, props, 'Coin_Pile', { x: -0.4, z: 0.5, y: TABLE.height });
+  put(top, props, 'Mug', { x: 0.45, z: -0.55, y: TABLE.height, turn: 2 });
+  put(top, props, 'Book_Stack_1', { x: 1.7, z: -0.55, y: TABLE.height, turn: 0.4 });
+  put(top, props, 'Chalice', { x: -1.7, z: 0.55, y: TABLE.height });
 
   // The chandelier over the table, and its light.
   put(group, props, 'Chandelier', { x: 0, z: 0, y: 3.1 - 1.46 * 0.75, scale: 0.75 });
@@ -276,6 +289,7 @@ function tavern(group, models) {
   group.add(night);
   life.push(night);
   const waitress = createWaitress(models, { bar: { x: -W + 1.0, z: 0.75, facing: -Math.PI / 2, top: 1.0 } });
+  waitress.group.userData.moves = true;
   group.add(waitress.group);
 
   return {
@@ -285,10 +299,22 @@ function tavern(group, models) {
     sun: { color: '#ffe6c8', intensity: 0.8 * TAVERN_LIGHT, position: [1.5, 8, 2] },
     hemi: { sky: '#ffe2c0', ground: '#3a2a1e', intensity: 0.6 * TAVERN_LIGHT },
     seat: { name: 'Chair_1', scale: 1, lift: 0 },
-    tick(dt, time, seats) {
+    // The orc comes in at the door; the fight runs across the room, the monster by the bar, the
+    // party toward the hearth, seen from the hearth's corner. While the table votes, the camera
+    // looks from the far corner over the table at the door.
+    arena: {
+      monster: { x: -3.4, z: 0.4, y: 0 },
+      party: { x: 2.3, z: 0 },
+      camera: { at: [6.4, 2.6, 4.7], look: [-0.7, 1.0, -0.2] },
+      watch: { at: [-2.6, 2.3, -4.7], look: [1, 1.5, 4.6] },
+      door: { x: 1, z: 6.6, inside: { x: 1, z: 4.4 } },
+    },
+    tick(dt, time, seats, busy) {
       hearth.userData.tick(time);
       for (const l of life) l.userData.tick(dt, time);
-      waitress.tick(dt, seats);
+      // While a monster's in, she keeps out of the way.
+      waitress.group.visible = !busy;
+      if (!busy) waitress.tick(dt, seats);
       over.intensity = (20 + Math.sin(time * 2.1) * 0.8) * TAVERN_LIGHT;
       candle.intensity = (3 + Math.sin(time * 13) * 0.4 + Math.sin(time * 29) * 0.3) * TAVERN_LIGHT;
     },
@@ -301,7 +327,7 @@ function tavern(group, models) {
 /** The woods: how many trees between these distances (metres, stretched 1.2× along the table), and how many plants. */
 const FOREST = { trees: 170, inner: 10.5, outer: 34, undergrowth: 220 };
 
-function outside(group, models) {
+function outside(group, models, top) {
   const { kits } = models;
   const { nature, props } = kits;
   const life = [];
@@ -372,8 +398,8 @@ function outside(group, models) {
 
   // Candles on the table to see the cards by (the user's call, 2026-12-10), where the tavern has them.
   const flames = [
-    light(group, life, put(group, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height })),
-    light(group, life, put(group, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI })),
+    light(top, life, put(top, props, 'CandleStick', { x: 0.95, z: 0.45, y: TABLE.height })),
+    light(top, life, put(top, props, 'CandleStick', { x: -0.95, z: -0.45, y: TABLE.height, turn: Math.PI })),
   ];
   const candle = new THREE.PointLight('#ffb35c', 5, 5, 1.5);
   candle.position.set(0, TABLE.height + 0.6, 0);
@@ -399,6 +425,15 @@ function outside(group, models) {
     sun: { color: '#9fb2ff', intensity: 0.55, position: [6, 10, 4] },
     hemi: { sky: '#40507e', ground: '#1a2012', intensity: 0.5 },
     seat: { name: 'Stool', scale: 0.85, lift: 0 },
+    // The dragon circles over the clearing while the table votes (the camera at the table looking
+    // up at it), then lands on the far side of the clearing to fight, the party by the fire.
+    arena: {
+      monster: { x: -5.9, z: 0.3, y: 0 },
+      party: { x: 2.3, z: 0 },
+      camera: { at: [6.2, 2.7, 5.2], look: [-1, 1.6, -0.3] },
+      watch: { at: [0.6, 1.6, -4.6], look: [0, 5, 4] },
+      circle: { y: 7.5, radius: 5, speed: 0.35 },
+    },
     tick(dt, time) {
       fire.userData.tick(time);
       for (const l of life) l.userData.tick(dt, time);
@@ -422,14 +457,16 @@ function skyDome(horizon, top) {
 
 export function buildScene(id, models) {
   const group = new THREE.Group();
-  group.add(buildTable());
-  const look = (id === 'outside' ? outside : tavern)(group, models);
+  const furniture = new THREE.Group();
+  furniture.add(buildTable());
+  group.add(furniture);
+  const look = (id === 'outside' ? outside : tavern)(group, models, furniture);
   if (look.skyTop) group.add(skyDome(look.sky, look.skyTop));
   // A chair (or stool) at every seat, pushed back under its sitter (avatarModel's seated hips sit 0.33 m back).
   for (let s = 0; s < MAX_SEATS; s++) {
     const p = seatPlace(s, MAX_SEATS);
     const back = 0.3;
-    put(group, models.kits.props, look.seat.name, {
+    put(furniture, models.kits.props, look.seat.name, {
       x: p.x - Math.sin(p.facing) * back,
       z: p.z - Math.cos(p.facing) * back,
       turn: p.facing,
@@ -444,7 +481,19 @@ export function buildScene(id, models) {
     o.getWorldPosition(_spot);
     if (Math.hypot(_spot.x / TABLE.rx, _spot.z / TABLE.rz) > SHADOW_REACH) o.castShadow = false;
   });
-  return { group, ...look };
+  // The pieces that never move, one mesh per material (mergeStatic.js): the
+  // table and chairs on their own, as a fight puts them away.
+  const merged = [...mergeStatic(furniture), ...mergeStatic(group, { skip: [furniture] })];
+  return {
+    group,
+    furniture,
+    ...look,
+    dispose() {
+      look.dispose?.();
+      for (const m of merged) m.geometry.dispose();
+      group.traverse(o => o.isBatchedMesh && o.dispose());
+    },
+  };
 }
 
 /** Pieces further out than this (in table radii) don't cast shadows. */

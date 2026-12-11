@@ -1,6 +1,8 @@
 import { EMOTES, MAX_PEOPLE, PAPER_COOLDOWN_MS, SCENES } from '../../../shared/constants.js';
 import { DECKS } from '../../../shared/decks.js';
 import { EMOJI } from '../render/tableView.js';
+import { createBattleHud } from './battleHud.js';
+import { WAIT_MS, matchCard } from './cardKeys.js';
 import { h } from './dom.js';
 import { historyText, inviteLink, progressText, resultText } from './format.js';
 
@@ -17,6 +19,8 @@ import { historyText, inviteLink, progressText, resultText } from './format.js';
 // round. Tapping the paper opens the story sheet here; tapping anywhere off
 // it puts it down. Re-rendered from each state the server sends; the story
 // sheet stays put (not re-rendered), so typing in it isn't interrupted.
+// While a monster's here, the battle screen (battleHud.js) takes the
+// table's place: only the top bar stays.
 
 /** The key of the story you've read: a reworded story is news again. */
 const storyKey = s => `${s.code}#${s.round.number}#${s.round.story}`;
@@ -66,7 +70,8 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
     // Off the paper: put it down.
     onpointerdown: e => e.target === storyOverlay && closeStory(),
   }, storySheet);
-  root.replaceChildren(main, storyOverlay);
+  const battle = createBattleHud({ actions, audio });
+  root.replaceChildren(main, battle.el, storyOverlay);
 
   /** Fills the sheet from the round: the host writes on it, everyone else reads it. */
   function fillStory() {
@@ -101,6 +106,57 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
     storyText.blur();
   }
   window.addEventListener('keydown', e => e.key === 'Escape' && closeStory());
+
+  /** Your hand, if you can play a card now: the deck's labels and the one you've played. */
+  function playable() {
+    if (!state || state.event || !storyOverlay.hidden || root.hidden) return null;
+    const me = state.players.find(p => p.id === state.you?.id);
+    const seated = me?.seat !== null && me?.seat !== undefined;
+    if (!seated || state.round.phase !== 'voting' || state.round.revealAt != null) return null;
+    return { labels: DECKS[state.deck].cards.map(c => c.label), mine: me.card };
+  }
+  // The keyboard (cardKeys.js): type what's on a card to play it; Backspace
+  // takes it back; the arrows move along the hand (Tab and Enter work too).
+  let typed = '';
+  let typedTimer = null;
+  const play = (label) => {
+    clearTimeout(typedTimer);
+    typed = '';
+    if (label && playable()?.mine !== label) actions.vote(label);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
+    const hand = playable();
+    if (!hand) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const cards = [...root.querySelectorAll('button.card')];
+      const at = cards.indexOf(document.activeElement);
+      if (!cards.length) return;
+      const next = at < 0 ? cards.findIndex(c => c.classList.contains('picked')) : at + (e.key === 'ArrowRight' ? 1 : -1);
+      cards[Math.max(0, Math.min(cards.length - 1, next < 0 ? 0 : next))].focus();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (hand.mine) actions.vote(null);
+      e.preventDefault();
+      return;
+    }
+    if (e.key.length !== 1 || e.key === ' ') return;
+    let next = typed + e.key;
+    let match = matchCard(hand.labels, next);
+    // Not the start of any card: start again from this key.
+    if (!match.pick && !match.wait) match = matchCard(hand.labels, next = e.key);
+    if (!match.pick && !match.wait) {
+      typed = '';
+      return;
+    }
+    typed = next;
+    e.preventDefault();
+    clearTimeout(typedTimer);
+    if (!match.wait) play(match.pick);
+    else typedTimer = setTimeout(() => play(match.pick), WAIT_MS);
+  });
 
   const hostName = () => state?.players.find(p => p.host)?.name ?? 'the host';
 
@@ -173,6 +229,10 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
       h('label', 'Scene', h('select', { onchange: e => actions.settings({ scene: e.target.value }) },
         Object.entries(SCENES).map(([id, s]) => h('option', { value: id, selected: id === state.scene }, s.name)))),
       h('p.hint', 'A new deck clears the votes.'),
+      h('button.small', {
+        type: 'button', disabled: !!state.event || counting, title: 'A monster turns up and the table votes to fight it',
+        onclick: () => { settingsOpen = false; actions.summon(); },
+      }, state.scene === 'outside' ? 'Summon the dragon' : 'Summon the orc'),
     ) : null;
 
     // Who's in: a green check once they've picked a card (ready); after the reveal, what they picked.
@@ -239,9 +299,10 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
       host && voting ? h('button.link', { type: 'button', title: 'Move on without estimating this story', onclick: () => actions.estimate(null) }, 'Skip story') : null,
     );
 
-    const hand = seated ? h('div.hand', deck.cards.map(c => h(`button.card${me.card === c.label ? '.picked' : ''}`, {
+    const hand = seated ? h('div.hand', { title: "Type a card's value to play it (Backspace takes it back)" }, deck.cards.map(c => h(`button.card${me.card === c.label ? '.picked' : ''}`, {
       type: 'button',
       disabled: !voting,
+      'aria-pressed': String(me.card === c.label),
       onclick: () => actions.vote(me.card === c.label ? null : c.label),
     }, c.label))) : h('p.panel.watching', 'You\'re watching. Sit down to vote.');
 
@@ -272,6 +333,11 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
       h('button.link', { type: 'button', onclick: () => { paperOpen = false; render(); } }, 'Close'),
     ) : null;
 
+    battle.set(state);
+    if (state.event) {
+      main.replaceChildren(top, settings ?? '');
+      return;
+    }
     main.replaceChildren(top, settings ?? '', people, h('div.side', result ?? '', history ?? ''),
       h('div.bottom', controls, hand, emotes, paperPicker), counting ? countdown : '', notice);
     updateCountdown();
@@ -281,6 +347,8 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
     setState(s) {
       const changedRound = state?.code !== s.code || state?.round.number !== s.round.number;
       if (changedRound) { paperOpen = false; notice.hidden = true; }
+      // A monster: put the story down.
+      if (s.event && !state?.event) closeStory();
       state = s;
       // Reading the sheet as the story goes up (or changes): it shows on it as it is now. (The host's is theirs to write.)
       if (!storyOverlay.hidden && !s.you?.host) fillStory();
@@ -306,6 +374,7 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
       root.hidden = false;
     },
     hide() {
+      battle.hide();
       clearInterval(countdownTimer);
       clearTimeout(paperTimer);
       clearTimeout(noticeTimer);

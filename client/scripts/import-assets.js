@@ -6,6 +6,7 @@
 //   textures/<outfit>-<n>.webp   the outfits' other colours
 //   anims/ual.glb           the clips the client names, on a bare skeleton
 //   anims/mixamo.glb        the user's Mixamo clips, moved onto that skeleton (retarget.js)
+//   anims/battle.glb        the monster fight's Mixamo clips, the same way
 //   props.glb, village.glb, nature.glb   static pieces, each a root node named by its key
 //   manifest.json           keys, sizes, clips; the client and tests read it
 //
@@ -17,27 +18,29 @@
 // download), colour pictures shrunk and stored as WebP, meshes quantized.
 // The output is committed, so builds need nothing outside git.
 //
-// Usage: npm run import-assets [-- <art/raw folder>] [--mixamo]
-// (--mixamo: only the Mixamo clips again, into the models already there)
+// Usage: npm run import-assets [-- <art/raw folder>] [--mixamo] [--monsters]
+// (--mixamo, --monsters: only those again, into the models already there)
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Document, NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { compactPrimitive, dedup, mergeDocuments, prune, quantize, resample, textureCompress, unpartition } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, mergeDocuments, prune, quantize, resample, simplify, textureCompress, unpartition, weld } from '@gltf-transform/functions';
+import { MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { retarget } from './retarget.js';
-import { ANIMS, BODIES, MIXAMO, HAIRSTYLES, NATURE_PIECES, OUTFIT_TEXTURES, PROP_PIECES, VILLAGE_PIECES } from './asset-list.js';
+import { ANIMS, BATTLE_MIXAMO, BODIES, MIXAMO, MONSTER_FILES, HAIRSTYLES, NATURE_PIECES, OUTFIT_TEXTURES, PROP_PIECES, VILLAGE_PIECES } from './asset-list.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
 const ARGS = process.argv.slice(2);
 const RAW = resolve(ARGS.find(a => !a.startsWith('--')) ?? join(REPO, 'art', 'raw'));
 const ONLY_MIXAMO = ARGS.includes('--mixamo');
+const ONLY_MONSTERS = ARGS.includes('--monsters');
 const OUT = resolve(HERE, '..', 'public', 'models');
 const SRC = resolve(HERE, '..', 'src');
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -45,7 +48,7 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 /** Bones whose skin is the head: the rest of a full body is cut away. */
 const HEAD_BONES = new Set(['Head', 'neck_01']);
 /** Pixels a side, at most. */
-const TEXTURE_SIZE = { character: 1024, hair: 512, scene: 512 };
+const TEXTURE_SIZE = { character: 1024, hair: 512, scene: 512, monster: 1024 };
 
 const round = v => Math.round(v * 100) / 100;
 const size = ({ min, max }) => [0, 1, 2].map(i => round(max[i] - min[i]));
@@ -309,16 +312,20 @@ function trim(clip, from = 0, to = clip.duration) {
 }
 
 /**
- * The user's Mixamo clips (asset-list.js MIXAMO) on our skeleton. Each starts
- * with its pelvis where our own sitting clip has it (Mixamo's chairs differ a
- * little in height, and don't push the hips back onto the seat), and moves
- * from there.
+ * The user's Mixamo clips (asset-list.js MIXAMO) on our skeleton, into
+ * anims/`out`.glb. Each starts with its pelvis where our own sitting clip has
+ * it (Mixamo's chairs differ a little in height, and don't push the hips back
+ * onto the seat), and moves from there. `standing`: where (and facing the way)
+ * the library's standing idle has it instead.
  */
-async function importMixamo(list) {
+async function importMixamo(list, { out = 'mixamo', standing = false } = {}) {
   const ual = await new Promise((done, fail) => new GLTFLoader().parse(arrayBuffer(readFileSync(join(OUT, 'anims/ual.glb'))), '', done, fail));
   const target = ual.scene;
-  const seat = ual.animations.find(c => c.name === 'Sitting_Idle_Loop').tracks.find(t => t.name === 'pelvis.position').values.slice(0, 3);
+  const base = ual.animations.find(c => c.name === (standing ? 'Idle_Loop' : 'Sitting_Idle_Loop'));
+  const seat = base.tracks.find(t => t.name === 'pelvis.position').values.slice(0, 3);
   const made = new Map();
+  /** The clip each one turns to face the way of. */
+  const facing = () => (standing ? base : made.get('Sit_Idle'));
   for (const [name, { file, from, to, upper = false }] of Object.entries(list)) {
     const path = join(RAW, file);
     if (!existsSync(path)) throw new Error(`Missing ${file}: put the Mixamo downloads in ${join(RAW, 'mixamo')} (docs/assets.md)`);
@@ -329,8 +336,10 @@ async function importMixamo(list) {
     const moved = track('pelvis.position').values;
     const shift = [0, 1, 2].map(i => seat[i] - moved[i]);
     for (let i = 0; i < moved.length; i++) moved[i] += shift[i % 3];
+    // Standing, they fight on the spot: the hips keep their height, not the steps forward (a lunge would snap back as the clip ends).
+    if (standing) for (let i = 0; i < moved.length; i++) if (i % 3 < 2) moved[i] = seat[i % 3];
     // Facing the table, as Sit_Idle does: the drink walks in and turns round to sit down. (Up is the pelvis's parent's z.)
-    const idle = made.get('Sit_Idle');
+    const idle = facing();
     if (idle) {
       const turns = track('pelvis.quaternion').values;
       const want = new THREE.Quaternion().fromArray(idle.tracks.find(t => t.name === 'pelvis.quaternion').values);
@@ -396,9 +405,9 @@ async function importMixamo(list) {
   }
   await doc.transform(resample(), dedup(), prune({ keepLeaves: true }));
   const bytes = await io.writeBinary(doc);
-  writeFileSync(join(OUT, 'anims/mixamo.glb'), bytes);
+  writeFileSync(join(OUT, `anims/${out}.glb`), bytes);
   const clips = Object.fromEntries([...made.values()].map(c => [c.name, { seconds: round(c.duration) }]));
-  return { file: 'anims/mixamo.glb', clips, bytes: bytes.byteLength };
+  return { file: `anims/${out}.glb`, clips, bytes: bytes.byteLength };
 }
 
 /** Many static pieces in one .glb, each a root node named by its key. */
@@ -424,6 +433,125 @@ async function importGroup(name, list) {
   return { file: `${name}.glb`, pieces, bytes };
 }
 
+/** Each monster as it comes (it has its own skeleton and clips), its clips' armature prefix dropped. */
+/**
+ * The monsters (asset-list.js MONSTER_FILES), each cut down to one small file:
+ * see there for what's kept. A Mixamo clip that isn't downloaded yet is left
+ * out (the client makes do without it), with a warning.
+ */
+async function importMonsters(list) {
+  const out = {};
+  mkdirSync(join(OUT, 'monsters'), { recursive: true });
+  for (const [key, entry] of Object.entries(list)) {
+    const doc = await load(entry.file);
+    const root = doc.getRoot();
+    if (entry.keep) {
+      for (const node of root.listNodes()) {
+        const mesh = node.getMesh();
+        if (mesh && !entry.keep.includes(node.getName())) {
+          node.dispose();
+          mesh.dispose();
+        }
+      }
+    }
+    if (entry.mixamo) await addMixamoClips(doc, entry);
+    for (const clip of root.listAnimations()) clip.setName(clip.getName().replace(/^.*\|/, ''));
+    for (const material of root.listMaterials()) {
+      // Flat colours for what the maps did: matte, not metal.
+      material.getMetallicRoughnessTexture()?.dispose();
+      material.getOcclusionTexture()?.dispose();
+      material.setMetallicFactor(0).setRoughnessFactor(0.8);
+      if (entry.skin) material.getBaseColorTexture().setImage(readFileSync(join(RAW, entry.skin))).setMimeType('image/png');
+    }
+    const size = TEXTURE_SIZE.monster;
+    await doc.transform(
+      prune(),
+      ...(entry.simplify ? [weld(), simplify({ simplifier: MeshoptSimplifier, ratio: entry.simplify, error: 0.01 })] : []),
+      // Keys a big, slow monster's swing doesn't miss.
+      resample({ tolerance: 0.002 }),
+      textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 82, slots: /^baseColor/, resize: [size, size] }),
+      textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 82, slots: /^(normal|emissive)/, resize: [size / 2, size / 2] }),
+      dedup(),
+      prune(),
+      quantize(),
+    );
+    const clips = Object.fromEntries(root.listAnimations().map(clip => [clip.getName(), round(Math.max(...clip.listSamplers().map(s => s.getInput().getMax([])[0])))]));
+    const triangles = root.listMeshes().flatMap(m => m.listPrimitives()).reduce((n, p) => n + (p.getIndices()?.getCount() ?? 0) / 3, 0);
+    const bytes = await io.writeBinary(doc);
+    writeFileSync(join(OUT, `monsters/${key}.glb`), bytes);
+    out[key] = { file: `monsters/${key}.glb`, clips, triangles, bytes: bytes.byteLength };
+  }
+  return out;
+}
+
+/**
+ * Lifts (or lowers) a clip moved onto another rig so its feet start on the
+ * floor where the rig's own rest pose has them: Mixamo's hips sit lower for
+ * its legs than the orc's do for his, which sank his feet into the floor.
+ * The whole clip moves together, so a fall still ends on the floor.
+ */
+function plantFeet(scene, clip, hipsName, name) {
+  const rig = scene.clone(true);
+  const feet = [];
+  rig.traverse((o) => {
+    if (/Foot|Toe/.test(o.name) && o.isBone) feet.push(o);
+  });
+  const lowest = () => {
+    rig.updateMatrixWorld(true);
+    return Math.min(...feet.map(f => f.getWorldPosition(new THREE.Vector3()).y));
+  };
+  const rest = lowest();
+  const mixer = new THREE.AnimationMixer(rig);
+  mixer.clipAction(clip).play();
+  mixer.setTime(0);
+  const lift = rest - lowest();
+  const track = clip.tracks.find(t => t.name === `${hipsName}.position`);
+  const hips = rig.getObjectByName(hipsName);
+  // The lift is straight up in the world; the track is in the hips' parent's space.
+  const up = new THREE.Vector3(0, lift, 0);
+  const parentScale = hips.parent.getWorldScale(new THREE.Vector3());
+  up.applyQuaternion(hips.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).divide(parentScale);
+  for (let i = 0; i < track.values.length; i += 3) {
+    track.values[i] += up.x;
+    track.values[i + 1] += up.y;
+    track.values[i + 2] += up.z;
+  }
+  console.log(`  ${name}: feet ${lift >= 0 ? 'up' : 'down'} ${Math.abs(lift * 100).toFixed(1)} cm`);
+}
+
+/** `entry.mixamo`'s clips moved onto the monster's own rig (`entry.bones`), added to `doc` as animations of its bones. */
+async function addMixamoClips(doc, entry) {
+  // The rig, for three.js to pose: the file without its pictures (Node can't decode them).
+  const bare = await load(entry.file);
+  for (const texture of bare.getRoot().listTextures()) texture.dispose();
+  const bytes = Buffer.from(await io.writeBinary(bare));
+  const gltf = await new Promise((done, fail) => new GLTFLoader().parse(arrayBuffer(bytes), '', done, fail));
+  const { hips, aim, map } = entry.bones;
+  const nodes = new Map(doc.getRoot().listNodes().map(n => [n.getName(), n]));
+  const buffer = doc.getRoot().listBuffers()[0];
+  for (const [name, file] of Object.entries(entry.mixamo)) {
+    const path = join(RAW, file);
+    if (!existsSync(path)) {
+      console.warn(`  (no ${file}: ${name} left out)`);
+      continue;
+    }
+    const source = new FBXLoader().parse(arrayBuffer(readFileSync(path)), '');
+    const clip = retarget({ source, clip: source.animations[0], target: gltf.scene, name, map, aim, hips, inPlace: true });
+    plantFeet(gltf.scene, clip, hips, name);
+    const animation = doc.createAnimation(name);
+    for (const t of clip.tracks.filter(t => !LEAF.test(t.name))) {
+      const [bone, property] = t.name.split('.');
+      const turn = property === 'quaternion';
+      const sampler = doc.createAnimationSampler()
+        .setInput(doc.createAccessor().setType('SCALAR').setArray(new Float32Array(t.times)).setBuffer(buffer))
+        .setOutput(doc.createAccessor().setType(turn ? 'VEC4' : 'VEC3').setArray(new Float32Array(t.values)).setBuffer(buffer))
+        .setInterpolation('LINEAR');
+      animation.addSampler(sampler).addChannel(doc.createAnimationChannel()
+        .setTargetNode(nodes.get(bone)).setTargetPath(turn ? 'rotation' : 'translation').setSampler(sampler));
+    }
+  }
+}
+
 async function importOutfitTextures() {
   const out = {};
   mkdirSync(join(OUT, 'textures'), { recursive: true });
@@ -442,9 +570,18 @@ async function importOutfitTextures() {
 }
 
 if (!existsSync(RAW)) throw new Error(`No ${RAW}: download the packs there (docs/assets.md)`);
+if (ONLY_MONSTERS) {
+  const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
+  manifest.monsters = await importMonsters(MONSTER_FILES);
+  writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`monsters: ${Object.keys(manifest.monsters).join(', ')}`);
+  process.exit(0);
+}
 if (ONLY_MIXAMO) {
   const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
   manifest.mixamo = await importMixamo(MIXAMO);
+  manifest.battle = await importMixamo(BATTLE_MIXAMO, { out: 'battle', standing: true });
+  console.log(`battle: ${Object.keys(manifest.battle.clips).length} clips, ${(manifest.battle.bytes / 1e3).toFixed(0)} kB`);
   writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`mixamo: ${Object.keys(manifest.mixamo.clips).length} clips, ${(manifest.mixamo.bytes / 1e3).toFixed(0)} kB`);
   process.exit(0);
@@ -467,10 +604,13 @@ console.log('anims');
 manifest.anims = await importAnims(ANIMS);
 console.log('mixamo');
 manifest.mixamo = await importMixamo(MIXAMO);
+manifest.battle = await importMixamo(BATTLE_MIXAMO, { out: 'battle', standing: true });
 for (const [name, list] of Object.entries({ props: PROP_PIECES, village: VILLAGE_PIECES, nature: NATURE_PIECES })) {
   console.log(name);
   manifest[name] = await importGroup(name, list);
 }
+console.log('monsters');
+manifest.monsters = await importMonsters(MONSTER_FILES);
 writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
 const total = (o) => Object.values(o).reduce((n, v) => n + (typeof v === 'object' && v ? (v.bytes ?? total(v)) : 0), 0);

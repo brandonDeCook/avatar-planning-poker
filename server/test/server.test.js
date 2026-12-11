@@ -7,7 +7,8 @@ import { createPokerServer, rateLimiter } from '../app.js';
 // Real sockets against the server on a free port.
 
 async function start(options = {}) {
-  const server = createPokerServer({ clientOrigins: ['http://localhost'], ...options });
+  // Dice that never bring a monster, unless a test asks.
+  const server = createPokerServer({ clientOrigins: ['http://localhost'], rand: () => 0.99, ...options });
   const port = await server.listen(0);
   const url = `http://localhost:${port}`;
   const clients = [];
@@ -239,4 +240,24 @@ test('the reveal comes when its timer fires, even on a clock that lags the timer
   assert.notEqual((await next(a, EVENTS.STATE)).round.revealAt, null);
   // The very next state is the reveal, not a "still counting" one.
   assert.equal((await next(a, EVENTS.STATE)).round.phase, 'revealed');
+});
+
+test('the host summons a monster, the table votes to fight, and commands reach the battle', { timeout: 7000 }, async (t) => {
+  const s = await start();
+  t.after(s.stop);
+  const a = await s.client();
+  a.emit(EVENTS.CREATE, { name: 'Ada', avatar: {}, scene: 'outside' });
+  await next(a, EVENTS.STATE);
+  a.emit(EVENTS.SUMMON, {});
+  const summoned = await next(a, EVENTS.STATE);
+  assert.equal(summoned.event.monster, 'dragon');
+  assert.equal(summoned.event.phase, 'vote');
+  a.emit(EVENTS.FIGHT, { fight: true });
+  const fighting = await next(a, EVENTS.STATE);
+  assert.equal(fighting.event.phase, 'battle');
+  const me = fighting.event.battle.heroes[0];
+  assert.equal(me.id, fighting.you.id);
+  // Too soon: the party is still taking its places.
+  a.emit(EVENTS.COMMAND, { skill: 'attack' });
+  assert.equal((await next(a, EVENTS.ERROR)).reason, 'bad-request');
 });

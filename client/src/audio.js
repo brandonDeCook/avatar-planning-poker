@@ -8,6 +8,17 @@ export const SOUND_FILES = {
   laugh: ['laugh.wav'], facepalm: ['facepalm.wav'], cheer: ['consensus.wav'],
 };
 /**
+ * The monster fight's sounds (scripts/import-battle-sounds.ps1), loaded the
+ * first time a monster turns up (`loadBattle`), not on every visit.
+ */
+export const BATTLE_SOUNDS = Object.fromEntries([
+  'door', 'monster', 'battle', 'victory', 'defeat', 'leave', 'heal', 'cast', 'roar', 'ready', 'guard', 'provoke',
+  'fire', 'thunder', 'charge', 'inferno', 'gust', 'crush', 'stomp', 'smash', 'power', 'potion',
+].map(name => [name, [`battle/${name}.mp3`]]).concat([
+  ['swing', ['battle/swing-1.mp3', 'battle/swing-2.mp3']],
+  ['hit', ['battle/hit-1.mp3', 'battle/hit-2.mp3', 'battle/hit-3.mp3']],
+]));
+/**
  * Each scene's background (the user's picks, 2026-12-10; scripts/import-ambience.ps1)
  * and its gain: both come out at the same quiet level, about 12 dB under a
  * card being played ("low", and 10 % louder than the music it replaced).
@@ -52,7 +63,8 @@ export function createAudio() {
   let master = null;
   const buffers = new Map();
   const playing = new Set();
-  const volumes = { card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3, story: 0.35 };
+  const volumes = { card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3, story: 0.35, ready: 0.2, monster: 0.35, battle: 0.3, victory: 0.35, defeat: 0.3, leave: 0.3, door: 0.4 };
+  let battleLoaded = false;
   /** The scene whose background should play (null: none), what's playing, and the one loop kept decoded. */
   let wanted = null;
   let ambience = null;
@@ -98,6 +110,16 @@ export function createAudio() {
     }).catch(() => {}); // Silence is fine.
   }
 
+  function load(list) {
+    for (const file of new Set(Object.values(list).flat())) {
+      fetch(`${import.meta.env.BASE_URL}sounds/${file}`)
+        .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .then(bytes => context.decodeAudioData(bytes))
+        .then(buffer => buffers.set(file, buffer))
+        .catch(() => {}); // A missing sound must never interrupt a round.
+    }
+  }
+
   function unlock() {
     if (muted) return;
     try {
@@ -106,13 +128,8 @@ export function createAudio() {
         master = context.createGain();
         master.gain.value = MASTER;
         master.connect(context.destination);
-        for (const file of new Set(Object.values(SOUND_FILES).flat())) {
-          fetch(`${import.meta.env.BASE_URL}sounds/${file}`)
-            .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-            .then(bytes => context.decodeAudioData(bytes))
-            .then(buffer => buffers.set(file, buffer))
-            .catch(() => {}); // A missing sound must never interrupt a round.
-        }
+        load(SOUND_FILES);
+        if (battleLoaded) load(BATTLE_SOUNDS);
       }
       if (context.state === 'suspended') context.resume().catch(() => {});
       updateAmbience();
@@ -140,6 +157,12 @@ export function createAudio() {
       try { window.localStorage.setItem(KEY, String(muted)); } catch { /* Storage is optional. */ }
       return muted;
     },
+    /** A monster's here: its sounds, once. */
+    loadBattle() {
+      if (battleLoaded) return;
+      battleLoaded = true;
+      if (context) load(BATTLE_SOUNDS);
+    },
     /** The background for scene `id` (null: none, e.g. back at the title). */
     setScene(id) {
       wanted = AMBIENCE[id] ? id : null;
@@ -147,7 +170,7 @@ export function createAudio() {
     },
     play(name) {
       if (muted || !master || context?.state !== 'running' || document.hidden) return;
-      const files = SOUND_FILES[name];
+      const files = SOUND_FILES[name] ?? BATTLE_SOUNDS[name];
       const buffer = files && buffers.get(files[Math.floor(Math.random() * files.length)]);
       if (!buffer) return;
       // Bound overlapping reactions, especially with a full table.

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 // Loads what the importer made (scripts/import-assets.js → public/models/),
 // once: the manifest, the two bodies, the clips, the scene kits. Outfit
@@ -70,6 +71,41 @@ export function loadModels() {
   return loading;
 }
 
+let battleClips = null;
+
+/**
+ * The monster fight's clips (anims/battle.glb), added to the models' `clips`
+ * the first time a monster turns up. Until they're in (or if they never come),
+ * the fight plays the library's own.
+ */
+export function loadBattleClips() {
+  battleClips ??= (async () => {
+    const models = await loadModels();
+    if (!models.manifest.battle) return;
+    const gltf = await loader.loadAsync(`${BASE}${models.manifest.battle.file}`);
+    for (const clip of gltf.animations) models.clips.set(clip.name, clip);
+  })().catch(() => {});
+  return battleClips;
+}
+
+const monsters = new Map();
+
+/**
+ * A monster's model (scripts/import-assets.js, MONSTER_FILES), loaded the
+ * first time one turns up: { scene, animations }, or null if the build
+ * hasn't got it (the client then makes a stand-in).
+ */
+export function loadMonster(key) {
+  if (!monsters.has(key)) {
+    monsters.set(key, (async () => {
+      const { manifest } = await loadModels();
+      const entry = manifest.monsters?.[key];
+      return entry ? loader.loadAsync(`${BASE}${entry.file}`) : null;
+    })().catch(() => null));
+  }
+  return monsters.get(key);
+}
+
 const textures = new Map();
 
 /** An outfit's colour picture `n` (wrapping round the ones there are), set up like a glTF's. */
@@ -86,11 +122,30 @@ export function outfitTexture(manifest, outfit, n) {
   return textures.get(file);
 }
 
-/** A copy of a kit piece, casting and taking shadows. Shares geometry and materials. */
+/**
+ * A copy of a kit piece, casting and taking shadows. Shares geometry and
+ * materials. A rigged piece (the chest: its lid has bones) gets bones of its
+ * own, or it would be drawn where the kit's originals are: the room's middle.
+ */
+/**
+ * Frees the GPU copies of the skeletons in a rigged clone that's done with
+ * (each keeps its pose in a texture of its own, which outlives the model
+ * unless it's let go: every avatar rebuilt and monster gone would leave one).
+ */
+export function releaseSkeletons(root) {
+  const skeletons = new Set();
+  root.traverse((o) => {
+    if (o.isSkinnedMesh) skeletons.add(o.skeleton);
+  });
+  for (const s of skeletons) s.dispose();
+}
+
 export function piece(kit, name) {
   const source = kit.get(name);
   if (!source) throw new Error(`No piece ${name}`);
-  const copy = source.clone();
+  let rigged = false;
+  source.traverse((o) => { rigged ||= o.isSkinnedMesh; });
+  const copy = rigged ? SkeletonUtils.clone(source) : source.clone();
   copy.position.set(0, 0, 0);
   copy.traverse((o) => {
     if (o.isMesh) o.castShadow = o.receiveShadow = true;

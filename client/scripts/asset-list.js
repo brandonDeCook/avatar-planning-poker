@@ -32,6 +32,29 @@ export const MIXAMO = {
 };
 
 /**
+ * The monster fight's Mixamo clips (downloaded 2026-12-11, X Bot, without
+ * skin, 30 fps), all standing: each starts with its hips where the library's
+ * standing idle has them, facing the same way, and stays on the spot. The
+ * throw loses its long conjuring (it starts just before the throw), the drink
+ * keeps the bottle going up and down, and the heals end once the spell's
+ * gone. They go in their own file
+ * (anims/battle.glb), loaded the first time a monster turns up. (The orc's
+ * are in MONSTER_FILES: they're moved onto its own rig.)
+ */
+export const BATTLE_MIXAMO = {
+  Battle_Idle: { file: 'mixamo/battle/Sword And Shield Idle.fbx' },
+  Battle_Slash: { file: 'mixamo/battle/Sword And Shield Cross Slash.fbx' },
+  Battle_Power: { file: 'mixamo/battle/Sword And Shield Power Slash.fbx' },
+  Battle_Block: { file: 'mixamo/battle/Sword And Shield Block Idle.fbx' },
+  Battle_Throw: { file: 'mixamo/battle/Spell Throw.fbx', from: 4.2, to: 6.4 },
+  Battle_Heal: { file: 'mixamo/battle/Spell Heal.fbx', to: 1.5 },
+  Battle_Wide: { file: 'mixamo/battle/Spell Wide.fbx', to: 2.9 },
+  Battle_Up: { file: 'mixamo/battle/Spell Up.fbx' },
+  Battle_Drink: { file: 'mixamo/battle/Drinking.fbx', from: 1.9, to: 5.4 },
+  Battle_Taunt: { file: 'mixamo/battle/Taunt.fbx' },
+};
+
+/**
  * Each body: one skeleton (`skeleton`'s) and every part that fits it, each a
  * mesh named by its key. `head` is cut from a full body: the outfits cover
  * the rest (the pack's readme: "only the head of the model is required").
@@ -135,3 +158,46 @@ export const NATURE_PIECES = pieces(NATURE, [
   'Mushroom_Common', 'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3', 'Pebble_Round_1', 'Pebble_Round_2', 'Pebble_Round_3',
   'Pebble_Square_1', 'RockPath_Round_Wide', 'RockPath_Round_Small_1',
 ]);
+
+/**
+ * The monsters that interrupt a meeting (the user's idea, 2026-12-11; the
+ * user bought both packs, docs/assets.md), one small file each. They're far
+ * more detailed than the rest of the game, so the importer keeps only
+ * `keep`'s meshes (the packs' middle level of detail: the orc's body and axe,
+ * not its shield), simplifies to `simplify` of the triangles, takes `skin`
+ * as the colour picture, and shrinks the pictures (TEXTURE_SIZE.monster,
+ * the normal and glow maps half that; no metal or roughness maps). Clips are
+ * renamed without the armature's prefix. The orc's rig has no clips of its
+ * own: `mixamo`'s are moved onto it (`bones`: Mixamo's → its), on the spot.
+ */
+export const MONSTER_FILES = {
+  orc: {
+    file: 'orc-warrior/2_GLB/Orc_Warrior_Base.glb',
+    keep: ['Orc_Body_Base_LOD1', 'Weapon_OrcAxe_LOD1'],
+    skin: 'orc-warrior/3_PBR_Textures_2K/T_OrcWarrior_Green_BaseColor_2K.png',
+    bones: {
+      hips: 'Hips', aim: { Hips: 'Spine', Chest: 'Neck', Neck: 'Head' },
+      map: {
+        Hips: 'Hips', Spine: 'Spine', Spine2: 'Chest', Neck: 'Neck', Head: 'Head',
+        ...Object.fromEntries(['Left', 'Right'].flatMap(s => [
+          [`${s}Shoulder`, `${s}Shoulder`], [`${s}Arm`, `${s}UpperArm`], [`${s}ForeArm`, `${s}LowerArm`], [`${s}Hand`, `${s}Hand`],
+          [`${s}UpLeg`, `${s}UpperLeg`], [`${s}Leg`, `${s}LowerLeg`], [`${s}Foot`, `${s}Foot`], [`${s}ToeBase`, `${s}ToeBase`],
+        ])),
+      },
+    },
+    mixamo: {
+      Idle: 'mixamo/battle/Orc Idle.fbx',
+      Walk: 'mixamo/battle/Orc Walk.fbx',
+      Battlecry: 'mixamo/battle/Orc Battlecry.fbx',
+      Swing: 'mixamo/battle/Orc Swing.fbx',
+      Crush: 'mixamo/battle/Orc Crush.fbx',
+      Spin: 'mixamo/battle/Orc Spin.fbx',
+      Hit: 'mixamo/battle/Orc Hit.fbx',
+      Death: 'mixamo/battle/Orc Death.fbx',
+    },
+  },
+  dragon: {
+    file: 'bone-dragon/NecroticBoneDragon_Rigged_7Anims.glb',
+    simplify: 0.4,
+  },
+};

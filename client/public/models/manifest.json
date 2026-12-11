@@ -412,14 +412,32 @@
   "anims": {
     "file": "anims/ual.glb",
     "clips": {
+      "Dance_Loop": {
+        "seconds": 1
+      },
+      "Death01": {
+        "seconds": 2.4
+      },
+      "Hit_Chest": {
+        "seconds": 0.33
+      },
       "Idle_Loop": {
         "seconds": 2.5
       },
       "Idle_Talking_Loop": {
         "seconds": 2.93
       },
+      "Interact": {
+        "seconds": 2
+      },
+      "Jog_Fwd_Loop": {
+        "seconds": 0.93
+      },
       "PickUp_Table": {
         "seconds": 0.83
+      },
+      "Punch_Jab": {
+        "seconds": 0.87
       },
       "Sitting_Idle_Loop": {
         "seconds": 1.67
@@ -427,11 +445,23 @@
       "Sitting_Talking_Loop": {
         "seconds": 2.93
       },
+      "Spell_Simple_Idle_Loop": {
+        "seconds": 2.1
+      },
+      "Spell_Simple_Shoot": {
+        "seconds": 0.5
+      },
+      "Sword_Attack": {
+        "seconds": 1.53
+      },
+      "Sword_Idle": {
+        "seconds": 1.67
+      },
       "Walk_Loop": {
         "seconds": 1.33
       }
     },
-    "bytes": 212640
+    "bytes": 509484
   },
   "mixamo": {
     "file": "anims/mixamo.glb",
@@ -1131,5 +1161,72 @@
       }
     },
     "bytes": 3302984
+  },
+  "monsters": {
+    "orc": {
+      "file": "monsters/orc.glb",
+      "clips": {
+        "Idle": 5.33,
+        "Walk": 1.2,
+        "Battlecry": 2.83,
+        "Swing": 2.4,
+        "Crush": 2.27,
+        "Spin": 2.5,
+        "Hit": 0.43,
+        "Death": 3.63
+      },
+      "triangles": 2199,
+      "bytes": 469352
+    },
+    "dragon": {
+      "file": "monsters/dragon.glb",
+      "clips": {
+        "Attack": 1.25,
+        "Die": 2,
+        "Hit": 0.83,
+        "Idle": 2.04,
+        "Run": 1.04,
+        "Skill_Slam": 1.83,
+        "Walk": 1.38
+      },
+      "triangles": 5620,
+      "bytes": 609392
+    }
+  },
+  "battle": {
+    "file": "anims/battle.glb",
+    "clips": {
+      "Battle_Idle": {
+        "seconds": 2.53
+      },
+      "Battle_Slash": {
+        "seconds": 1.67
+      },
+      "Battle_Power": {
+        "seconds": 2.43
+      },
+      "Battle_Block": {
+        "seconds": 1.4
+      },
+      "Battle_Throw": {
+        "seconds": 2.2
+      },
+      "Battle_Heal": {
+        "seconds": 1.5
+      },
+      "Battle_Wide": {
+        "seconds": 2.9
+      },
+      "Battle_Up": {
+        "seconds": 2.27
+      },
+      "Battle_Drink": {
+        "seconds": 3.5
+      },
+      "Battle_Taunt": {
+        "seconds": 3.23
+      }
+    },
+    "bytes": 408188
   }
 }

@@ -144,6 +144,51 @@ it (on the chair), turns it to face the table, drops the finger-tip bones
 (they move nothing) and stores turns as 16-bit numbers: 8 clips, about
 540 kB.
 
+## The monster fight (2026-12-11)
+
+- **The monsters** are packs the user bought (commercial, royalty-free:
+  fine inside the game, but the raw files can't be passed on, so they stay
+  in the ignored `art/raw/`). Both are far more detailed than the rest of
+  the game, so the importer (`--monsters`, `MONSTER_FILES`) cuts each down
+  to one small file in `public/models/monsters/`, loaded the first time it
+  turns up (outside the table's 18 MB budget; each under 1.2 MB, tested):
+  only the meshes it keeps, its colour picture at 1,024 px and its normal
+  (and glow) maps at 512 (WebP; no metal, roughness or occlusion maps:
+  matte), positions quantized, clips' keys thinned (0.002).
+  - **The orc**: Dark Isles: Modular Orc Warrior (Extremely Rare / Evo
+    Survivors Studio), `art/raw/orc-warrior/`. The base orc's middle level
+    of detail (body 1,905 triangles, axe 294; no shield), the green skin:
+    2,199 triangles, about 470 kB (the pack's GLB is 4,000+ triangles and
+    15 MB of 2K maps). Its rig has no clips, so 8 Mixamo ones are moved
+    onto it (retarget.js, with its own bone names; on the spot): Orc Idle,
+    Orc Walk (in place), Standing Taunt Battlecry, Standing Melee Attack
+    Horizontal, Downward and 360 Low, Hit Reaction and Standing React
+    Death Backward, each lifted so its feet start on the floor (Mixamo's
+    hips sit lower for its legs: 9–11 cm). (A clip that's missing is left out; the client
+    skips a missing hit and topples it over without a death.) The client
+    draws it 2.8 m tall.
+  - **The dragon**: Necrotic Bone Dragon, `art/raw/bone-dragon/`, the
+    SoulfireCyan skin: 14,054 triangles simplified (meshoptimizer, 40 %) to
+    5,620, about 610 kB; its own 7 clips (Idle, Walk, Run, Attack,
+    Skill_Slam, Hit, Die; Run is its flight). The client draws it 7.8 m
+    nose to tail, its colours 1.8 times lighter (its dark bones are lost
+    against the night).
+- **Animations**: 14 more Mixamo clips (X Bot, FBX, without skin, 30 fps),
+  downloaded by Claude in the user's logged-in Chrome into
+  `art/raw/mixamo/battle/`: Sword And Shield Idle, Cross Slash, Power Slash
+  and Block Idle; Casting Spell (conjure and throw, cut to 4.2–6.4 s), Magic
+  Heal (to 1.5 s), Wide Arm Spell Casting (to 2.9 s), Standing 1H Cast Spell
+  01; Drinking (1.9–5.4 s); Taunt (and the orc's, above). `BATTLE_MIXAMO`
+  in asset-list.js; retargeted like the others, but standing: each starts
+  where the library's standing idle has its hips, facing its way, and stays
+  on the spot (the hips keep their height, not their steps).
+  `anims/battle.glb`, about 410 kB, loaded the first time a monster turns
+  up; until it's in, the fight plays the library's clips.
+- **Sounds**: 27 short mono MP3s (371 kB) in `public/sounds/battle/`, made
+  by `scripts/import-battle-sounds.ps1` from the user's packs (TomMusic's
+  Free Fantasy SFX, the 400 Sounds Pack, 96 Extra SFX), at most 3 s each;
+  loaded the first time a monster turns up.
+
 ## Getting the files
 
 itch.io's free tier: **Download Now** → **No thanks, just take me to the
@@ -157,5 +202,7 @@ art/raw/ual/              Universal Animation Library
 art/raw/nature-megakit/   Stylized Nature MegaKit
 art/raw/fantasy-props/    Fantasy Props MegaKit
 art/raw/medieval-village/ Medieval Village MegaKit
-art/raw/mixamo/           the Mixamo FBX files (above)
+art/raw/mixamo/           the Mixamo FBX files (above); battle/ the fight's
+art/raw/orc-warrior/      the orc (the user's pack)
+art/raw/bone-dragon/      the bone dragon (the user's pack)
 ```

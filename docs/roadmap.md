@@ -116,13 +116,42 @@ The user's flow (2026-12-10), docs/game-design.md "A round":
 - Invite links to another room open that room (not the seat saved in the tab).
 - Livelier scenes: the tavern's waitress and night sky; outdoors, moths and birds.
 
+## M4.7 Monster fights (protocol 6, uncommitted)
+
+- An orc at the tavern's door, a bone dragon over the clearing: the table votes,
+  then fights it as a JRPG boss with an active time battle and random roles
+  (docs/game-design.md, Monsters). Random, or summoned by the host.
+- The table is put away and the camera takes a battle view; the party's
+  moves are Mixamo clips (sword stance, slashes, spells, a drink, a taunt).
+- The monsters are the user's packs (an orc warrior, a bone dragon), cut
+  down to about 1 MB between them; the orc's own clips are Mixamo's, moved
+  onto its rig (axe swings, a battle cry, an orc walk).
+- Fixed 2026-12-11 (the user: a second fight after leaving a room got
+  slow): the fight menu's frame loop doubled with every message that
+  faded, and loops nobody could stop piled up (80,000 frames asked for a
+  second by the third fight); and every avatar rebuilt or monster gone
+  left its skeleton's texture on the GPU (now freed:
+  models.js releaseSkeletons).
+
 ## M5 Polish
 
 - Round history: done in M4.5 (Stories, Copy as text); CSV if wanted.
-- Accessibility: keyboard play (number keys), readable contrast, reduced motion.
-- Performance budget on a mid-range phone: ≤ 150 draw calls, ≥ 50 fps with 10
-  avatars.
-- A browser smoke test in CI (headless Chrome plays a round), like Nightfall Keep's.
+- Accessibility (done 2026-12-11, uncommitted): type a card's value to play
+  it (ui/cardKeys.js: "1" "3" for 13, "xs", "?", "c" for the break, "h" for
+  ½), Backspace takes it back, arrows move along the hand; the fight already
+  has number keys. Contrast checked on every screen (the fight panel's white
+  on blue is 6.7:1 or better). Reduced motion: the fight camera cuts instead
+  of swinging and the screen doesn't shake (the paper and emotes already did).
+- Performance budget: ≤ 150 draw calls with 10 avatars (done 2026-12-11,
+  uncommitted; render/mergeStatic.js): a room's still pieces merged by
+  material, the nature scatter one BatchedMesh per material, an avatar's
+  look-alike pieces joined and its shadow one shape on the shadow camera's
+  layer. Ten mixed avatars: tavern 350 → 147 (150 in a ten-hero fight),
+  outside 286 → 122. fps on a real mid-range phone is still to check by hand.
+- A browser smoke test in CI (done 2026-12-11, uncommitted;
+  client/scripts/browser-smoke.js): two players play a round and two fights in
+  different rooms against a server on the runner; it fails on page errors or
+  a runaway frame loop (checked: it catches the 2026-12-11 fight leak).
 
 ## M6 Deploy
 

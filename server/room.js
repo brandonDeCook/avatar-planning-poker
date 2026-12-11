@@ -1,5 +1,6 @@
 import { sanitizeAvatar, sanitizeName } from '../shared/avatar.js';
-import { DEFAULT_SCENE, MAX_HISTORY, MAX_PEOPLE, MAX_SEATS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
+import { act as battleAct, advance as battleAdvance, startBattle } from '../shared/battle.js';
+import { DEFAULT_SCENE, EVENT, MAX_HISTORY, MAX_PEOPLE, MAX_SEATS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
 import { DECKS, isCard, summarize } from '../shared/decks.js';
 import { REJOIN_SECONDS } from '../shared/protocol.js';
 import { allAgree, discussionPair } from '../shared/reactions.js';
@@ -16,6 +17,11 @@ import { allAgree, discussionPair } from '../shared/reactions.js';
 // host writes the story, reveals or calls a countdown off, has the table vote
 // again, and changes the deck or the scene. Votes stay hidden (`voted`) until
 // the reveal and are locked after it. At most MAX_PEOPLE in a room.
+//
+// Now and then a monster interrupts (the user's idea, 2026-12-11; EVENT):
+// the table votes, and fights it (shared/battle.js) or watches it leave.
+// While it's here the round waits: no votes, reveals, stories or settings.
+// `rand` (0–1) comes in for the dice, like `now`.
 
 export function cleanStory(raw) {
   if (typeof raw !== 'string') return '';
@@ -23,7 +29,7 @@ export function cleanStory(raw) {
   return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_STORY);
 }
 
-export function createRoom({ code, deck, scene }) {
+export function createRoom({ code, deck, scene, rand = Math.random }) {
   /** id → { id, token, name, avatar, seat (null for a spectator), connected, droppedAt, card, joinedAt } */
   const players = new Map();
   let hostId = null;
@@ -36,6 +42,36 @@ export function createRoom({ code, deck, scene }) {
     deck: DECKS[deck] ? deck : 'fibonacci',
     scene: SCENES[scene] ? scene : DEFAULT_SCENE,
   };
+  /** The monster, while one's here: { monster, phase, endsAt, votes: Map id → fight?, startsAt, battle, result, until }. */
+  let event = null;
+  /** The round the last monster left in (none for EVENT.gap rounds after). */
+  let lastEvent = -Infinity;
+
+  /** Starts a monster event: it shows up and the table votes. */
+  function summon(now) {
+    event = { monster: SCENES[settings.scene].monster, phase: 'vote', endsAt: now + EVENT.voteMs, votes: new Map() };
+  }
+
+  /** Everyone at the table who's connected: the ones who vote and fight. */
+  const table = () => [...players.values()].filter(p => p.seat !== null && p.connected);
+
+  /** The vote's in (or out of time): a majority of the votes cast fights, else it leaves. */
+  function settleVote(now) {
+    const votes = [...event.votes.entries()].filter(([id]) => players.has(id) && players.get(id).seat !== null);
+    const fight = votes.filter(([, v]) => v).length;
+    const heroes = table().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name }));
+    if (fight > votes.length - fight && heroes.length) {
+      event.phase = 'battle';
+      event.startsAt = now + EVENT.introMs;
+      event.battle = startBattle({ monster: event.monster, heroes, now: event.startsAt, rand });
+    } else end('declined', now, EVENT.leaveMs);
+  }
+
+  function end(result, now, ms = EVENT.overMs) {
+    event.phase = 'over';
+    event.result = result;
+    event.until = now + ms;
+  }
 
   function freeSeat() {
     const taken = new Set([...players.values()].map(p => p.seat).filter(s => s !== null));
@@ -64,6 +100,7 @@ export function createRoom({ code, deck, scene }) {
     history,
     settings,
     get hostId() { return hostId; },
+    get event() { return event; },
     get empty() { return players.size === 0; },
 
     /** Seats someone (or makes them a spectator if they asked). */
@@ -110,7 +147,7 @@ export function createRoom({ code, deck, scene }) {
     profile(id, { name, avatar, spectator } = {}) {
       const p = players.get(id);
       if (!p) return 'no-seat';
-      if (round.revealAt !== null && spectator !== undefined) return 'bad-request';
+      if ((round.revealAt !== null || event) && spectator !== undefined) return 'bad-request';
       if (name !== undefined) {
         const clean = sanitizeName(name);
         if (!clean) return 'bad-request';
@@ -131,7 +168,7 @@ export function createRoom({ code, deck, scene }) {
     vote(id, card) {
       const p = players.get(id);
       if (!p || p.seat === null) return 'no-seat';
-      if (round.phase !== 'voting' || round.revealAt !== null) return 'bad-request';
+      if (round.phase !== 'voting' || round.revealAt !== null || event) return 'bad-request';
       if (card === null) {
         if (p.card === null) return false;
         p.card = null;
@@ -145,7 +182,7 @@ export function createRoom({ code, deck, scene }) {
 
     requestReveal(id, now) {
       if (!players.has(id)) return 'no-seat';
-      if (id !== hostId) return 'bad-request';
+      if (id !== hostId || event) return 'bad-request';
       if (round.phase !== 'voting' || round.revealAt !== null) return false;
       if (![...players.values()].some(p => p.seat !== null && p.card !== null)) return 'bad-request';
       round.revealAt = now + REVEAL_MS;
@@ -189,13 +226,13 @@ export function createRoom({ code, deck, scene }) {
       const from = players.get(id);
       const to = players.get(target);
       return !!(from && to && id !== target && from.connected && to.connected && from.seat !== null
-        && to.seat !== null && to.card === null && round.phase === 'voting' && round.revealAt === null);
+        && to.seat !== null && to.card === null && round.phase === 'voting' && round.revealAt === null && !event);
     },
 
     /** Host only: writes the story. While the round waits for one, that starts the voting. */
     story(id, story) {
       if (!players.get(id)) return 'no-seat';
-      if (id !== hostId) return 'bad-request';
+      if (id !== hostId || event) return 'bad-request';
       const clean = cleanStory(story);
       // Once there's a story, it can be reworded but not rubbed out.
       if (!clean) return round.phase === 'waiting' ? false : 'bad-request';
@@ -208,7 +245,7 @@ export function createRoom({ code, deck, scene }) {
     /** Host only: clear the votes and vote on the same story again. */
     revote(id) {
       if (!players.get(id)) return 'no-seat';
-      if (id !== hostId || round.phase === 'waiting') return 'bad-request';
+      if (id !== hostId || round.phase === 'waiting' || event) return 'bad-request';
       clearVotes();
       return true;
     },
@@ -216,11 +253,12 @@ export function createRoom({ code, deck, scene }) {
     /**
      * Host only: the team's estimate for the story (a card of the deck, once
      * revealed), or null to skip it (any time it's being voted on). It goes in
-     * the history, and the next round waits for its story.
+     * the history, and the next round waits for its story. Then, now and
+     * then, a monster turns up (EVENT).
      */
-    estimate(id, card) {
+    estimate(id, card, now = 0) {
       if (!players.get(id)) return 'no-seat';
-      if (id !== hostId || round.phase === 'waiting' || round.revealAt !== null) return 'bad-request';
+      if (id !== hostId || round.phase === 'waiting' || round.revealAt !== null || event) return 'bad-request';
       if (card !== null && (round.phase !== 'revealed' || !isCard(settings.deck, card))) return 'bad-request';
       history.push({
         number: round.number,
@@ -233,12 +271,62 @@ export function createRoom({ code, deck, scene }) {
       round.number++;
       round.story = '';
       clearVotes();
+      if (round.number - lastEvent > EVENT.gap && table().length && rand() < EVENT.chance) summon(now);
+      return true;
+    },
+
+    /** Host only: a monster turns up now (not during a reveal's countdown, or while one's here). */
+    summon(id, now) {
+      if (!players.has(id)) return 'no-seat';
+      if (id !== hostId || event || round.revealAt !== null || !table().length) return 'bad-request';
+      summon(now);
+      return true;
+    },
+
+    /** Your vote, at the table, while the monster's waiting: fight it or not. Everyone in: it's settled. */
+    fight(id, yes, now) {
+      const p = players.get(id);
+      if (!p || p.seat === null) return 'no-seat';
+      if (event?.phase !== 'vote') return 'bad-request';
+      event.votes.set(id, yes === true);
+      if (table().every(q => event.votes.has(q.id))) settleVote(now);
+      return true;
+    },
+
+    /** Your command in the fight, once your gauge is full. */
+    command(id, { skill, target } = {}, now) {
+      if (event?.phase !== 'battle' || now < event.startsAt) return 'bad-request';
+      const result = battleAct(event.battle, id, { skill, target }, now, rand);
+      if (result === true && event.battle.result) end(event.battle.result, now);
+      return result === true ? true : 'bad-request';
+    },
+
+    /**
+     * Called by the transport's timer while a monster's here: the vote runs
+     * out, the monster takes its turn, it ends. Whether anything changed.
+     */
+    tickEvent(now) {
+      if (!event) return false;
+      if (event.phase === 'vote') {
+        if (now < event.endsAt) return false;
+        settleVote(now);
+        return true;
+      }
+      if (event.phase === 'battle') {
+        if (now < event.startsAt) return false;
+        const changed = battleAdvance(event.battle, now, rand);
+        if (event.battle.result) end(event.battle.result, now);
+        return changed;
+      }
+      if (now < event.until) return false;
+      event = null;
+      lastEvent = round.number;
       return true;
     },
 
     /** Host only. A new deck starts the round again (the old cards mean nothing in it). */
     configure(id, { deck, scene } = {}) {
-      if (id !== hostId) return 'bad-request';
+      if (id !== hostId || event) return 'bad-request';
       let changed = false;
       if (deck !== undefined && deck !== settings.deck) {
         if (!DECKS[deck]) return 'bad-request';
@@ -264,6 +352,19 @@ export function createRoom({ code, deck, scene }) {
         round: { ...round },
         history,
         you: me ? { id: me.id, token: me.token, host: me.id === hostId } : null,
+        event: event && {
+          monster: event.monster,
+          phase: event.phase,
+          endsAt: event.endsAt,
+          votes: {
+            fight: [...event.votes].filter(([, v]) => v).map(([pid]) => pid),
+            flee: [...event.votes].filter(([, v]) => !v).map(([pid]) => pid),
+          },
+          startsAt: event.startsAt ?? null,
+          battle: event.battle ?? null,
+          result: event.result ?? null,
+          until: event.until ?? null,
+        },
         players: [...players.values()].map(p => ({
           id: p.id,
           name: p.name,

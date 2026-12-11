@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { HAIR_COLORS, SKIN_TONES, STYLES } from '../../../shared/avatar.js';
 import { GESTURES, HOLD, HOLD_SELF, applyLayers, envelope, readRest, resetPose } from './gestures.js';
-import { outfitTexture, piece } from './models.js';
+import { joinSkinned, shadowShapes } from './mergeStatic.js';
+import { outfitTexture, piece, releaseSkeletons } from './models.js';
 
 // A real avatar: a copy of one body (every part on one skeleton) showing the
 // parts the avatar picked, its skin and hair tinted, each piece of clothing
@@ -88,7 +89,8 @@ export function visibleParts(a, { self = false } = {}) {
   return parts;
 }
 
-export function createAvatar(models, avatar, { self = false } = {}) {
+/** `skinColor` paints the skin a colour of its own (the stand-in orc's green) instead of a skin tone. */
+export function createAvatar(models, avatar, { self = false, skinColor = null } = {}) {
   const group = new THREE.Group();
   let body = null;
   let mixer = null;
@@ -115,12 +117,24 @@ export function createAvatar(models, avatar, { self = false } = {}) {
   let meshes = [];
   /** Each piece of clothing's own material (part name → [material]), to colour by its slot. */
   let clothes = new Map();
+  /** The pieces that look alike drawn as one (joinSkinned), for the look it has now. */
+  let joined = [];
+
+  function unjoin() {
+    for (const m of joined) {
+      m.removeFromParent();
+      m.geometry.dispose();
+    }
+    joined = [];
+  }
 
   function build(a) {
     if (body) {
+      unjoin();
       group.remove(body);
       for (const m of materials) m.dispose();
       mixer.stopAllAction();
+      releaseSkeletons(body);
     }
     body = SkeletonUtils.clone(models.bodies[a.body] ?? models.bodies.male);
     rest = readRest(body);
@@ -131,7 +145,9 @@ export function createAvatar(models, avatar, { self = false } = {}) {
     for (const part of meshes) {
       part.traverse((o) => {
         if (!o.isMesh) return;
-        o.castShadow = true;
+        // Eyes and eyebrows throw no shadow anyone could see.
+        o.castShadow = o.material.name !== 'eyes' && !/brow/.test(o.name);
+        o.userData.shadow = o.castShadow;
         // Seated, the skinned meshes sit outside the bounds they were measured in.
         o.frustumCulled = false;
         const name = o.material.name;
@@ -188,7 +204,7 @@ export function createAvatar(models, avatar, { self = false } = {}) {
       for (const part of meshes) part.visible = parts.has(part.name);
       const { tints } = models.manifest;
       for (const m of materials) {
-        if (m.name === 'skin') m.color.copy(tint(SKIN_TONES[a.skin], tints.skin));
+        if (m.name === 'skin') m.color.copy(tint(skinColor ?? SKIN_TONES[a.skin], tints.skin));
         else if (m.name === 'hair') m.color.copy(tint(HAIR_COLORS[a.hairColor], tints.hair));
       }
       for (const [part, list] of clothes) {
@@ -201,9 +217,32 @@ export function createAvatar(models, avatar, { self = false } = {}) {
           }
         }
       }
+      // Fewer draws (M5's budget): what's shown, alike pieces as one.
+      unjoin();
+      const shown = [];
+      for (const part of meshes) {
+        const on = parts.has(part.name);
+        part.visible = on;
+        part.traverse((o) => {
+          if (!o.isSkinnedMesh) return;
+          // Hidden by the last join (a part's own visibility is whether it's worn).
+          if (o !== part) o.visible = true;
+          o.castShadow = o.userData.shadow;
+          if (on) shown.push(o);
+        });
+      }
+      // Alike: the same kind of material (tinted the same) with the same picture.
+      // Clothes have a material each, but the same style in the same colour is one picture.
+      group.updateMatrixWorld(true);
+      // The shadow first, from the pieces as they are; then the pieces that look alike as one.
+      joined = [...shadowShapes(shown), ...joinSkinned(shown, o => `${o.material.name}|${o.material.map?.uuid}`)];
     },
-    /** Cross-fades to clip `name`, starting somewhere random in a loop so a table doesn't breathe in step. */
-    play(name, { fade = 0.3 } = {}) {
+    /**
+     * Cross-fades to clip `name`, starting somewhere random in a loop so a
+     * table doesn't breathe in step. `once`: play it through and hold its
+     * last frame (falling down in a fight).
+     */
+    play(name, { fade = 0.3, once = false } = {}) {
       clipName = name;
       // Acting something out: it goes back to this when it's done.
       if (!mixer || acting) return;
@@ -211,12 +250,14 @@ export function createAvatar(models, avatar, { self = false } = {}) {
       if (!clip || current?.getClip() === clip) return;
       const action = mixer.clipAction(clip);
       action.reset();
+      action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+      action.clampWhenFinished = once;
       if (LOOPS.has(name)) action.time = Math.random() * clip.duration;
       action.play();
       if (current) current.crossFadeTo(action, fade, false);
       current = action;
     },
-    /** Acts out clip `clip` (EMOTE_CLIPS, CLAP) over `seconds` (its length; longer repeats it), then goes back to sitting. */
+    /** Acts out clip `clip` (EMOTE_CLIPS, CLAP) over `seconds` (its length; longer repeats it), then goes back to sitting (or whatever `play` last asked for). */
     act({ clip: name, seconds }) {
       const clip = models.clips.get(name);
       if (!mixer || !clip) return;
@@ -267,6 +308,8 @@ export function createAvatar(models, avatar, { self = false } = {}) {
         if (acting.left <= BLEND) {
           const back = mixer.clipAction(models.clips.get(clipName));
           back.reset();
+          back.setLoop(THREE.LoopRepeat, Infinity);
+          back.clampWhenFinished = false;
           back.time = Math.random() * back.getClip().duration;
           back.play();
           acting.action.crossFadeTo(back, BLEND, false);
@@ -299,6 +342,8 @@ export function createAvatar(models, avatar, { self = false } = {}) {
     dispose() {
       mixer?.stopAllAction();
       for (const m of materials) m.dispose();
+      unjoin();
+      if (body) releaseSkeletons(body);
     },
   };
   view.update(avatar);
