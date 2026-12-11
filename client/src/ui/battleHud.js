@@ -1,4 +1,4 @@
-import { MONSTERS, ROLES, SKILLS } from '../../../shared/battle.js';
+import { MONSTERS, ROLES, SKILLS, gaugeLeft } from '../../../shared/battle.js';
 import { h } from './dom.js';
 
 // The monster fight's screen (the user's idea, 2026-12-11; the rules are
@@ -35,7 +35,8 @@ export function turnText(battle, monster, entry) {
       return `${boss} ${moveName(monster, entry.skill).toLowerCase()}… aimed${at}!`;
     }
     const hits = entry.targets.map(t => `${name(t.id)} ${t.amount}${t.ko ? ' (down!)' : ''}`).join(', ');
-    return `${moveName(monster, entry.skill)}! ${hits}`;
+    const chills = Object.values(MONSTERS[monster].charged).some(mv => mv.id === entry.skill && mv.slows);
+    return `${moveName(monster, entry.skill)}! ${hits}${chills ? '. Chilled: gauges at half speed!' : ''}`;
   }
   const who = name(entry.actor);
   const skill = SKILLS[entry.skill];
@@ -45,9 +46,14 @@ export function turnText(battle, monster, entry) {
     case 'wall': return `${who} raises a Shield Wall!`;
     case 'defend': return `${who} braces.`;
     case 'raise': return `${who} casts Raise: ${name(t?.id)} is back up!`;
-    case 'cura': return `${who} casts Cura on everyone!`;
-    case 'cure': return `${who} casts Cure on ${name(t?.id)}: +${t?.amount ?? 0}`;
+    // What each heal really did (2026-12-11: "+0" on someone already well, or no numbers at all, read as a spell that didn't work).
+    case 'cura': {
+      const healed = entry.targets.filter(x => x.amount > 0).map(x => `${name(x.id)} +${x.amount}`);
+      return `${who} casts Cura: ${healed.length ? healed.join(', ') : 'everyone was already well'}`;
+    }
+    case 'cure': return `${who} casts Cure on ${name(t?.id)}: ${t?.amount ? `+${t.amount}` : 'already well'}`;
     case 'potion': return t?.id === entry.actor ? `${who} drinks a Potion: +${t.amount}` : `${who} gives ${name(t?.id)} a Potion: +${t?.amount ?? 0}`;
+    case 'party': return `${who} calls a Party Attack! All ${entry.joined?.length ?? ''} strike together: ${t?.amount ?? ''}`;
     default: return `${who}: ${skill.name}! ${t?.amount ?? ''}${t?.crit ? ' Critical!' : ''}`;
   }
 }
@@ -74,15 +80,30 @@ export function createBattleHud({ actions, audio }) {
   /** How full a hero's gauge is (0–1): full only once the server says it is. */
   function fill(hero) {
     if (hero.hp <= 0 || hero.readyAt === null) return 0;
-    const left = hero.readyAt - now();
+    // At the normal pace: a chilled gauge's bar moves slower, it doesn't jump back.
+    const left = gaugeLeft(hero, now());
     if (left <= 0) return 1;
     return Math.min(0.98, Math.max(0, 1 - left / (ROLES[hero.role].fill * 1000)));
+  }
+
+  // The menu's tones (the user's JRPG interface sounds): a tick as you point
+  // at a command, a chime as you pick one, a lower one going back, a buzz
+  // for one that's resting.
+  const point = {
+    onpointerenter: e => e.pointerType === 'mouse' && !e.currentTarget.disabled && audio?.play('cursor'),
+    onfocus: e => e.currentTarget.matches(':focus-visible') && audio?.play('cursor'),
+  };
+  function back() {
+    picking = null;
+    audio?.play('back');
+    render();
   }
 
   function choose(skill) {
     const s = SKILLS[skill];
     if (s.target === 'ally' || s.target === 'fallen') {
       picking = skill;
+      audio?.play('confirm');
       render();
       return;
     }
@@ -90,6 +111,7 @@ export function createBattleHud({ actions, audio }) {
   }
 
   function send(skill, target) {
+    audio?.play('confirm');
     actions.command(skill, target);
     sent = true;
     picking = null;
@@ -104,9 +126,9 @@ export function createBattleHud({ actions, audio }) {
       const options = battle.heroes.filter(x => (s.target === 'fallen' ? x.hp <= 0 : x.hp > 0));
       return h('div.panel.commands', { role: 'menu', 'aria-label': `${s.name}: who?` },
         h('span.label', `${s.name} on…`),
-        options.map((x, i) => h('button.small.command', { type: 'button', role: 'menuitem', onclick: () => send(picking, x.id) },
+        options.map((x, i) => h('button.small.command', { type: 'button', role: 'menuitem', ...point, onclick: () => send(picking, x.id) },
           h('kbd', String(i + 1)), `${x.name}${x.id === hero.id ? ' (you)' : ''}`, h('span.hp', ` ${x.hp}/${x.maxHp}`))),
-        h('button.link', { type: 'button', onclick: () => { picking = null; render(); } }, 'Back'));
+        h('button.link', { type: 'button', ...point, onclick: back }, 'Back'));
     }
     const anyFallen = battle.heroes.some(x => x.hp <= 0);
     return h('div.panel.commands', { role: 'menu', 'aria-label': 'Your turn' },
@@ -115,12 +137,13 @@ export function createBattleHud({ actions, audio }) {
         const s = SKILLS[skill];
         const wait = hero.cooldowns[skill] ?? 0;
         const left = s.uses ? s.uses - (hero.used[skill] ?? 0) : null;
-        const off = wait > 0 || left === 0 || (skill === 'raise' && !anyFallen);
+        const charged = skill === 'party' && battle.energy >= battle.energyMax;
+        const off = wait > 0 || left === 0 || (skill === 'raise' && !anyFallen) || (skill === 'party' && !charged);
         const note = wait > 0 ? ` (${wait})` : left !== null ? ` ×${left}` : '';
-        return h(`button.small.command${skill === 'attack' ? '.main' : ''}`, {
-          type: 'button', role: 'menuitem', disabled: off, title: describe(skill, hero.role),
+        return h(`button.small.command${skill === 'attack' ? '.main' : ''}${charged ? '.charged' : ''}`, {
+          type: 'button', role: 'menuitem', disabled: off, title: describe(skill, hero.role), ...point,
           onclick: () => choose(skill),
-        }, h('kbd', String(i + 1)), `${s.name}${note}`);
+        }, h('kbd', String(i + 1)), `${skill === 'party' ? '⚡ ' : ''}${s.name}${note}`);
       }));
   }
 
@@ -138,6 +161,7 @@ export function createBattleHud({ actions, audio }) {
       case 'wall': return `Its next blow does half to everyone.${cd}`;
       case 'defend': return 'Take half from its next blow at you, until your next turn.';
       case 'potion': return `Heal someone (or yourself) ${s.heal * 100}%. ${s.uses} a fight.`;
+      case 'party': return `Everyone standing strikes at once, ${s.power}× their Attack. Needs full Energy (it fills as the monster hits the party).`;
       default: return s.name;
     }
   }
@@ -161,8 +185,8 @@ export function createBattleHud({ actions, audio }) {
         h('strong.monsterTitle', ARRIVAL[ev.monster]),
         seated ? h('p', 'Fight it? Most votes win; a tie lets it go.') : h('p', 'The table is voting…'),
         seated ? h('div.voteButtons',
-          h(`button.primary${mine === true ? '.chosen' : ''}`, { type: 'button', 'aria-pressed': String(mine === true), onclick: () => actions.fight(true) }, '⚔️ Fight!'),
-          h(`button${mine === false ? '.chosen' : ''}`, { type: 'button', 'aria-pressed': String(mine === false), onclick: () => actions.fight(false) }, 'Let it go')) : null,
+          h(`button.primary${mine === true ? '.chosen' : ''}`, { type: 'button', 'aria-pressed': String(mine === true), ...point, onclick: () => { audio?.play('confirm'); actions.fight(true); } }, '⚔️ Fight!'),
+          h(`button${mine === false ? '.chosen' : ''}`, { type: 'button', 'aria-pressed': String(mine === false), ...point, onclick: () => { audio?.play('back'); actions.fight(false); } }, 'Let it go')) : null,
         h('p.hint.voteTally',
           ev.votes.fight.length ? `Fight: ${names(ev.votes.fight)}. ` : '',
           ev.votes.flee.length ? `Let it go: ${names(ev.votes.flee)}. ` : '',
@@ -191,16 +215,23 @@ export function createBattleHud({ actions, audio }) {
     const line = intro ? 'Get ready…' : Date.now() < message.until ? message.text : '';
     const banner = h('div.panel.battleMessage', { role: 'status', 'aria-live': 'polite', hidden: !line }, line);
 
-    const party = h('div.panel.partyWindow',
+    // The party's Energy (shared/battle.js ENERGY): full, anyone can call a Party Attack.
+    const full = battle.energy >= battle.energyMax;
+    const energy = h(`div.energyRow${full ? '.full' : ''}`, { title: 'Energy: fills as the monster hits the party. Full: ⚡ Party Attack!' },
+      h('span.energyLabel', full ? '⚡ Party Attack ready!' : 'Energy'),
+      h('span.energyBar', { role: 'meter', 'aria-label': 'Party energy', 'aria-valuemin': '0', 'aria-valuemax': String(battle.energyMax), 'aria-valuenow': String(battle.energy) },
+        h('span', { style: { width: `${(battle.energy / battle.energyMax) * 100}%` } })));
+    const party = h('div.panel.partyWindow', energy,
       battle.heroes.map((x) => {
         const bar = h('span');
-        gauges.push({ bar, hero: x });
         const low = x.hp > 0 && x.hp < x.maxHp * 0.3;
-        return h(`div.partyRow${x.id === state.you?.id ? '.me' : ''}${x.hp <= 0 ? '.down' : ''}${low ? '.low' : ''}`,
+        const row = h(`div.partyRow${x.id === state.you?.id ? '.me' : ''}${x.hp <= 0 ? '.down' : ''}${low ? '.low' : ''}`,
           h('span.role', { title: ROLES[x.role].name }, ROLES[x.role].icon),
-          h('span.heroName', x.name),
+          h('span.heroName', x.name, h('span.chill', { title: 'Chilled: gauge at half speed', 'aria-label': 'chilled' }, ' ❄')),
           h('span.heroHp', `${x.hp}`, h('small', `/${x.maxHp}`)),
           h('span.atb', { title: 'Time gauge: act when it\'s full' }, bar));
+        gauges.push({ bar, hero: x, row });
+        return row;
       }));
 
     let bottom;
@@ -235,10 +266,11 @@ export function createBattleHud({ actions, audio }) {
   function step() {
     raf = 0;
     if (!state?.event || !gauges.length) return;
-    for (const { bar, hero } of gauges) {
+    for (const { bar, hero, row } of gauges) {
       const f = fill(hero);
       bar.style.width = `${f * 100}%`;
       bar.parentElement.classList.toggle('full', f >= 1);
+      row.classList.toggle('chilled', hero.hp > 0 && hero.slowUntil > now());
     }
     const hero = me();
     const ready = !!hero && fill(hero) >= 1 && now() >= state.event.startsAt;
@@ -258,8 +290,7 @@ export function createBattleHud({ actions, audio }) {
   window.addEventListener('keydown', (e) => {
     if (!menu || !state?.event || e.target.closest?.('input, textarea, select')) return;
     if (e.key === 'Escape' && picking) {
-      picking = null;
-      render();
+      back();
       return;
     }
     const n = Number(e.key);
@@ -269,7 +300,7 @@ export function createBattleHud({ actions, audio }) {
     if (b && !b.disabled) {
       e.preventDefault();
       b.click();
-    }
+    } else if (b) audio?.play('error');
   });
 
   /** The panels go under the top bar, however many rows it wraps to on a narrow screen (--below-top). */
@@ -281,6 +312,13 @@ export function createBattleHud({ actions, audio }) {
 
   return {
     el,
+    /** The server turned your command down (say, your Cure's target went down first): the menu again, not a gauge that never refills. */
+    refused() {
+      if (!sent) return;
+      sent = false;
+      audio?.play('error');
+      render();
+    },
     set(s) {
       const before = state?.event;
       state = s;

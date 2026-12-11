@@ -58,18 +58,20 @@ const conn = createConnection(serverUrl(window.location.href), {
     if (state.event) audio.loadBattle();
     hud.setState(state);
     view.setState(state);
+    audio.battleMusic(state.event?.phase === 'battle');
     audio.setScene(state.scene);
   },
   onError(reason) {
     if (inRoom) {
       console.warn('[poker] refused:', reason);
+      hud.refused();
       return;
     }
     title.show(ERRORS[reason] ?? `Error: ${reason}`);
   },
   onEmote(from, emote) {
     if (!inRoom) return;
-    view.emote(from, emote);
+    hud.emoted(from, view.emote(from, emote));
     audio.play(emote);
   },
   onPaper(from, target) {
@@ -105,6 +107,7 @@ const hud = createHud(document.getElementById('hud'), {
   onLeave() {
     conn.leave();
     audio.stop();
+    audio.battleMusic(false);
     audio.setScene(null);
     inRoom = false;
     previousState = null;

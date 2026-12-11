@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { AMBIENCE, SOUND_FILES, seamless } from '../src/audio.js';
+import { AMBIENCE, BATTLE_SOUNDS, MUSIC, SOUND_FILES, seamless } from '../src/audio.js';
 import { EMOTES, SCENES } from '../../shared/constants.js';
 
 test('every reaction has an imported WAV and the whole selection stays under 2 MB', () => {
@@ -49,4 +49,20 @@ test('a background loops without a seam: its end runs into its start', () => {
   assert.equal(out[0], source[trim + loop.length]);
   // Past the blend, it's the clip as it was.
   assert.equal(out[300], source[trim + 300]);
+});
+
+test('every fight sound is on disk, and each music track is a small MP3 made to loop', () => {
+  for (const file of new Set(Object.values(BATTLE_SOUNDS).flat())) {
+    const size = statSync(new URL(`../public/sounds/${file}`, import.meta.url)).size;
+    assert.ok(size > 1000 && size < 200 * 1024, `${file}: ${size} bytes`);
+  }
+  assert.ok(MUSIC.length >= 2, 'a different track from the last fight');
+  for (const { file, seconds, gain } of MUSIC) {
+    const data = readFileSync(new URL(`../public/sounds/${file}`, import.meta.url));
+    assert.ok(data.toString('ascii', 0, 3) === 'ID3' || (data[0] === 0xff && (data[1] & 0xe0) === 0xe0), file);
+    assert.ok(data.length < 1.5 * 1024 * 1024, file);
+    // About 112 kbit/s: the file's length says how long the track is.
+    assert.ok(Math.abs(data.length * 8 / 112000 - seconds) < 3, `${file}: ${seconds} s`);
+    assert.ok(gain > 0 && gain < 0.5, file);
+  }
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MONSTERS, ROLES, SKILLS, act, advance, autoChoice, check, dealRoles, movePower, startBattle } from '../battle.js';
+import { ENERGY, MONSTERS, energyMax, ROLES, SKILLS, SLOW, act, advance, autoChoice, check, dealRoles, gaugeLeft, movePower, startBattle } from '../battle.js';
 
 /** Dice that replay: a tiny seeded generator. */
 function dice(seed = 1) {
@@ -20,7 +20,8 @@ test('roles are dealt so a party of four has one of each, and ten get all four',
 test('a battle starts with everyone up, the gauges part-filled, the monster at full health', () => {
   const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 1000, rand: dice() });
   assert.equal(b.hp, b.maxHp);
-  assert.equal(b.maxHp, Object.values(ROLES).reduce((n, r) => n + r.threat, 0));
+  // The party's threat times the monster's toughness, to 10.
+  assert.equal(b.maxHp, Math.round(MONSTERS.orc.toughness * Object.values(ROLES).reduce((n, r) => n + r.threat, 0) / 10) * 10);
   for (const h of b.heroes) {
     assert.equal(h.hp, ROLES[h.role].hp);
     assert.ok(h.readyAt > 1000 && h.readyAt < 1000 + ROLES[h.role].fill * 1000);
@@ -59,6 +60,47 @@ test('a skill on cooldown waits that many of your turns; a potion runs out', () 
   assert.equal(me.hp, 10 + Math.round(me.maxHp * SKILLS.potion.heal));
   act(b, me.id, { skill: 'potion', target: me.id }, turn(), rand);
   assert.equal(check(b, me.id, 'potion', me.id, turn()), 'bad-request');
+});
+
+test('Cure heals one ally 45 % of their health, never past full, the healer too', () => {
+  const rand = dice(11);
+  const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand });
+  const healer = b.heroes.find(h => h.role === 'healer');
+  const tank = b.heroes.find(h => h.role === 'tank');
+  tank.hp = 50;
+  assert.equal(act(b, healer.id, { skill: 'cure', target: tank.id }, healer.readyAt, rand), true);
+  assert.equal(tank.hp, 50 + Math.round(tank.maxHp * SKILLS.cure.heal), '50 + 135');
+  assert.deepEqual(b.log.at(-1).targets, [{ id: tank.id, amount: 135, raised: false }]);
+  // Nearly full: up to full, and the log says how much it really healed.
+  tank.hp = tank.maxHp - 10;
+  act(b, healer.id, { skill: 'cure', target: tank.id }, healer.readyAt, rand);
+  assert.equal(tank.hp, tank.maxHp);
+  assert.equal(b.log.at(-1).targets[0].amount, 10);
+  healer.hp = 20;
+  assert.equal(act(b, healer.id, { skill: 'cure', target: healer.id }, healer.readyAt, rand), true);
+  assert.equal(healer.hp, 20 + Math.round(healer.maxHp * SKILLS.cure.heal));
+  assert.equal(check(b, healer.id, 'cure', 'nobody', healer.readyAt), 'bad-request');
+  assert.equal(check(b, healer.id, 'cure', undefined, healer.readyAt), 'bad-request', 'Cure needs someone to heal');
+});
+
+test('Cura heals everyone standing 25 % of their own health, not the fallen, then rests two turns', () => {
+  const rand = dice(13);
+  const b = startBattle({ monster: 'dragon', heroes: heroes(4), now: 0, rand });
+  const healer = b.heroes.find(h => h.role === 'healer');
+  const down = b.heroes.find(h => h.role === 'mage');
+  for (const h of b.heroes) h.hp = 10;
+  down.hp = 0;
+  down.readyAt = null;
+  assert.equal(act(b, healer.id, { skill: 'cura' }, healer.readyAt, rand), true);
+  for (const h of b.heroes) {
+    if (h === down) assert.equal(h.hp, 0, "Cura doesn't lift the fallen");
+    else assert.equal(h.hp, 10 + Math.round(h.maxHp * SKILLS.cura.heal), h.role);
+  }
+  assert.deepEqual(b.log.at(-1).targets.map(t => t.id).sort(), b.heroes.filter(h => h !== down).map(h => h.id).sort());
+  assert.equal(check(b, healer.id, 'cura', null, healer.readyAt), 'bad-request', 'resting');
+  act(b, healer.id, { skill: 'attack' }, healer.readyAt, rand);
+  act(b, healer.id, { skill: 'attack' }, healer.readyAt, rand);
+  assert.equal(check(b, healer.id, 'cura', null, healer.readyAt), true);
 });
 
 test('a healer raises the fallen, who start their gauge again', () => {
@@ -126,11 +168,73 @@ test('defending halves the next blow at you, until your next turn', () => {
   const mage = b.heroes.find(h => h.role === 'mage');
   act(b, mage.id, { skill: 'defend' }, mage.readyAt, rand);
   assert.equal(mage.defending, true);
-  b.charging = { move: 'inferno', target: null };
+  b.charging = { move: 'frost', target: null };
   for (const h of b.heroes) h.readyAt = 1e9;
   advance(b, b.readyAt, () => 0.5);
-  const full = Math.round(movePower(MONSTERS.dragon.charged.inferno, 4));
+  const full = Math.round(movePower(MONSTERS.dragon.charged.frost, 4));
   assert.equal(b.log.at(-1).targets.find(t => t.id === mage.id).amount, Math.round(full * 0.5));
+});
+
+test('Frost Breath hurts everyone and chills them: gauges fill at half pace for 20 s', () => {
+  const rand = dice(19);
+  const b = startBattle({ monster: 'dragon', heroes: heroes(4), now: 0, rand });
+  const [a, c, d, e] = b.heroes;
+  const now = 10000;
+  a.readyAt = now + 4000; // 4 s to go: 20 s chilled covers it, at half pace 8 s
+  c.readyAt = now; // full, waiting for a command: stays full
+  d.hp = 1; // goes down: nothing to chill
+  e.readyAt = now + 15000; // 10 s of it fill in the 20 s chilled, then 5 s at the normal pace
+  b.readyAt = now;
+  b.charging = { move: 'frost', target: null };
+  advance(b, now, () => 0.5);
+  const breath = b.log.at(-1);
+  assert.equal(breath.skill, 'frost');
+  assert.equal(breath.targets.length, 4, 'everyone');
+  assert.ok(breath.targets.every(t => t.amount > 0));
+  assert.equal(a.readyAt, now + 8000);
+  assert.equal(c.readyAt, now);
+  assert.equal(d.hp, 0);
+  assert.equal(d.slowUntil, 0);
+  assert.equal(e.readyAt, now + 20000 + 5000);
+  for (const h of [a, c, e]) assert.equal(h.slowUntil, now + SLOW.ms);
+  assert.equal(gaugeLeft(a, now), 4000, 'the bar is as long as before: it just moves slower');
+  assert.equal(gaugeLeft(a, now + 4000), 2000);
+  // Your next turn while chilled (19 s of it left): a whole gauge (dice in the middle: exactly its role's), all of it at half pace.
+  const middle = () => 0.5;
+  act(b, c.id, { skill: 'defend' }, now + 1000, middle);
+  assert.equal(c.readyAt, now + 1000 + 2 * ROLES[c.role].fill * 1000);
+  // Once it wears off, gauges fill at the normal pace again.
+  const after = now + SLOW.ms + 1;
+  act(b, a.id, { skill: 'defend' }, after, middle);
+  assert.equal(a.readyAt, after + ROLES[a.role].fill * 1000);
+});
+
+test('each blow on the party adds Energy; full, anyone can call a Party Attack: everyone standing strikes, 3x', () => {
+  const rand = dice(31);
+  const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand });
+  const [first, , , down] = b.heroes;
+  assert.equal(b.energy, 0);
+  assert.equal(check(b, first.id, 'party', null, first.readyAt), 'bad-request', 'no Energy yet');
+  for (const h of b.heroes) h.readyAt = 1e9;
+  assert.equal(b.energyMax, ENERGY.max, 'a party of four: max');
+  assert.ok(energyMax(1) < ENERGY.max && energyMax(10) > ENERGY.max, 'fewer for a small party, more for a big one');
+  for (let i = 0; i < ENERGY.max + 3; i++) {
+    b.charging = null;
+    advance(b, b.readyAt, () => 0.1); // a plain blow every time (the first move by weight)
+    for (const h of b.heroes) h.hp = h.maxHp;
+  }
+  assert.equal(b.energy, ENERGY.max, 'it stops at full');
+  down.hp = 0;
+  down.readyAt = null;
+  first.readyAt = 2e9;
+  const before = b.hp;
+  assert.equal(act(b, first.id, { skill: 'party' }, first.readyAt, () => 0.5), true);
+  const standing = b.heroes.filter(h => h.hp > 0);
+  const want = standing.reduce((n, h) => n + SKILLS.attack.power[h.role] * 3, 0);
+  assert.equal(before - b.hp, want, "three times each one's Attack, the fallen left out");
+  assert.deepEqual(b.log.at(-1).joined, standing.map(h => h.id));
+  assert.equal(b.energy, 0, 'spent');
+  assert.equal(check(b, first.id, 'party', null, first.readyAt), 'bad-request');
 });
 
 test('half its life gone, the monster enrages; at none the party wins; everyone down, it wins', () => {

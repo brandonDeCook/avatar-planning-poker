@@ -1,6 +1,6 @@
 import { sanitizeAvatar, sanitizeName } from '../shared/avatar.js';
 import { act as battleAct, advance as battleAdvance, startBattle } from '../shared/battle.js';
-import { DEFAULT_SCENE, EVENT, MAX_HISTORY, MAX_PEOPLE, MAX_SEATS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
+import { DEFAULT_SCENE, EMOTE_GAP_MS, EVENT, MAX_HISTORY, MAX_PEOPLE, MAX_SEATS, MAX_STORY, REVEAL_MS, SCENES } from '../shared/constants.js';
 import { DECKS, isCard, summarize } from '../shared/decks.js';
 import { REJOIN_SECONDS } from '../shared/protocol.js';
 import { allAgree, discussionPair } from '../shared/reactions.js';
@@ -219,6 +219,14 @@ export function createRoom({ code, deck, scene, rand = Math.random }) {
         celebrate: allAgree([...players.values()]),
         discussion: discussionPair(settings.deck, [...players.values()]),
       };
+      return true;
+    },
+
+    /** Whether `id` can emote now (EMOTE_GAP_MS since their last); if so, it counts as their last. */
+    canEmote(id, now) {
+      const p = players.get(id);
+      if (!p || now - (p.emotedAt ?? -Infinity) < EMOTE_GAP_MS) return false;
+      p.emotedAt = now;
       return true;
     },
 

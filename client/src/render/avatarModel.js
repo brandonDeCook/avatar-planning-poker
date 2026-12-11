@@ -257,10 +257,10 @@ export function createAvatar(models, avatar, { self = false, skinColor = null } 
       if (current) current.crossFadeTo(action, fade, false);
       current = action;
     },
-    /** Acts out clip `clip` (EMOTE_CLIPS, CLAP) over `seconds` (its length; longer repeats it), then goes back to sitting (or whatever `play` last asked for). */
+    /** Acts out clip `clip` (EMOTE_CLIPS, CLAP) over `seconds` (its length; longer repeats it), then goes back to sitting (or whatever `play` last asked for). How long that takes (s). */
     act({ clip: name, seconds }) {
       const clip = models.clips.get(name);
-      if (!mixer || !clip) return;
+      if (!mixer || !clip) return 0;
       const action = mixer.clipAction(clip);
       action.reset();
       action.setLoop(seconds > clip.duration ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
@@ -269,16 +269,18 @@ export function createAvatar(models, avatar, { self = false, skinColor = null } 
       const from = acting?.action ?? current;
       if (from && from !== action) from.crossFadeTo(action, BLEND, false);
       acting = { action, left: seconds ?? clip.duration, name };
+      return acting.left;
     },
     /** Holds a card up in the right hand (or puts the hand back down). */
     hold(on) {
       holding = on ? 1 : 0;
     },
-    /** Plays a gesture (GESTURES: an emote, or `lay`); a second of the same restarts it. */
+    /** Plays a gesture (GESTURES: an emote, or `lay`); a second of the same restarts it. How long it takes (s). */
     gesture(name) {
-      if (!GESTURES[name]) return;
+      if (!GESTURES[name]) return 0;
       gestures = gestures.filter(g => g.name !== name);
       gestures.push({ name, t: 0 });
+      return GESTURES[name].seconds;
     },
     /** Turns the head toward `yaw` radians from straight ahead (left is +). */
     lookToward(yaw) {

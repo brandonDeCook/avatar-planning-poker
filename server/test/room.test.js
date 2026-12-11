@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EVENT, MAX_HISTORY, MAX_PEOPLE } from '../../shared/constants.js';
+import { EMOTE_GAP_MS, EVENT, MAX_HISTORY, MAX_PEOPLE } from '../../shared/constants.js';
 import { REJOIN_SECONDS } from '../../shared/protocol.js';
 import { createRoom } from '../room.js';
 
@@ -261,6 +261,15 @@ test('paper balls only target another connected seated player still thinking', (
   assert.equal(r.canThrow('p0', 'p2'), false);
 });
 
+test('one emote at a time: the next waits EMOTE_GAP_MS (the shortest emote’s animation)', () => {
+  const r = room(2);
+  assert.equal(r.canEmote('p0', 1000), true);
+  assert.equal(r.canEmote('p0', 1000 + EMOTE_GAP_MS - 1), false, 'still acting it out');
+  assert.equal(r.canEmote('p1', 1001), true, 'everyone has their own');
+  assert.equal(r.canEmote('p0', 1000 + EMOTE_GAP_MS), true);
+  assert.equal(r.canEmote('nobody', 1e9), false);
+});
+
 // Monsters (shared/constants.js EVENT; the fight itself: shared/test/battle.test.js).
 
 /** A room whose dice always bring a monster after an estimate, voting on its first story. */
@@ -368,6 +377,24 @@ test('the fight: commands once it starts, the monster\'s turns on the tick, then
   assert.equal(r.event, null);
   assert.equal(r.view('p0').event, null);
   assert.equal(r.story('p0', 'Back to work'), true);
+});
+
+test("a healer's Cure and Cura reach everyone: the healed health is in every view", () => {
+  const r = room(4);
+  r.summon('p0', 0);
+  for (let i = 0; i < 4; i++) r.fight(`p${i}`, true, 0);
+  const { battle, startsAt } = r.event;
+  const healer = battle.heroes.find(h => h.role === 'healer');
+  const hurt = battle.heroes.find(h => h.role === 'fighter');
+  hurt.hp = 40;
+  const at = Math.max(healer.readyAt, startsAt);
+  // As the transport passes it on: the target's id as a string.
+  assert.equal(r.command(healer.id, { skill: 'cure', target: String(hurt.id) }, at), true);
+  const healed = 40 + Math.round(hurt.maxHp * 0.45);
+  for (let i = 0; i < 4; i++) assert.equal(r.view(`p${i}`).event.battle.heroes.find(h => h.id === hurt.id).hp, healed);
+  for (const h of battle.heroes) h.hp = 30;
+  assert.equal(r.command(healer.id, { skill: 'cura' }, healer.readyAt), true);
+  for (const h of r.view('p1').event.battle.heroes) assert.equal(h.hp, 30 + Math.round(h.maxHp * 0.25), h.role);
 });
 
 test('someone who drops mid-fight just stands there: nobody takes their turn', () => {

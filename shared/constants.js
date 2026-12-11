@@ -15,6 +15,13 @@ export const MAX_HISTORY = 50;
 export const DISCUSSION_GAP = 3;
 /** One paper ball per player per two seconds, without a burst. */
 export const PAPER_COOLDOWN_MS = 2000;
+/**
+ * No spamming emotes (the user, 2026-12-11): one at a time, the next once
+ * your avatar's done acting it out. The client waits for the whole
+ * animation (2.6–3.9 s); the server refuses any closer than this, the
+ * shortest (a wave, a laugh: 2.6 s) less a little for the network.
+ */
+export const EMOTE_GAP_MS = 2400;
 
 /** The places a room can meet in (the user's picks, 2026-12-10; client/src/render/scenes.js builds them). */
 export const SCENES = {

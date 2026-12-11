@@ -170,7 +170,7 @@ export function createPokerServer({ clientOrigins, now = () => Date.now(), sweep
 
     on(EVENTS.EMOTE, ({ emote }) => {
       const at = seats.get(socket.id);
-      if (!at || !EMOTES.includes(emote)) return;
+      if (!at || !EMOTES.includes(emote) || !at.room.canEmote(at.id, now())) return;
       io.to(at.room.code).emit(EVENTS.EMOTE, { from: at.id, emote });
     });
 

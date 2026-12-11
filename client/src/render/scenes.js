@@ -428,11 +428,11 @@ function outside(group, models, top) {
     // The dragon circles over the clearing while the table votes (the camera at the table looking
     // up at it), then lands on the far side of the clearing to fight, the party by the fire.
     arena: {
-      monster: { x: -5.9, z: 0.3, y: 0 },
+      monster: { x: -6.8, z: 0.3, y: 0 },
       party: { x: 2.3, z: 0 },
       camera: { at: [6.2, 2.7, 5.2], look: [-1, 1.6, -0.3] },
       watch: { at: [0.6, 1.6, -4.6], look: [0, 5, 4] },
-      circle: { y: 7.5, radius: 5, speed: 0.35 },
+      circle: { y: 8.5, radius: 5.8, speed: 0.35 },
     },
     tick(dt, time) {
       fire.userData.tick(time);

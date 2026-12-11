@@ -2,10 +2,13 @@ param([string]$Packs = 'C:\Users\brand\Downloads\planning_poker_assets')
 
 # The monster fight's sounds (the user's idea, 2026-12-11), from the packs
 # the user supplied: TomMusic's Free Fantasy SFX (swords, spells), the 400
-# Sounds Pack (fanfares, whooshes) and 96 Extra SFX (the door, thuds). Each
-# becomes a short mono MP3 (at most 3 s, faded out) in public/sounds/battle/:
-# audio.js loads them the first time a monster turns up. Needs ffmpeg on the
-# PATH.
+# Sounds Pack (fanfares, whooshes) and 96 Extra SFX (the door, thuds), and
+# the menu's tones from ObsydianX's Interface SFX Pack 1 (CC0, style 2: the
+# short ones). Each becomes a short mono MP3 (at most 3 s, faded out; a menu
+# tone 0.7 s, its silence cut) in public/sounds/battle/: audio.js loads them
+# the first time a monster turns up. And the fight's music, Battle
+# Background Music Vol 1: each track whole, stereo, made to loop (no fade),
+# fetched one a fight. Needs ffmpeg on the PATH.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -27,7 +30,8 @@ $sources = @{
     "$tom/Spells/Fireball 1.ogg" = 'fire'
     "$tom/Spells/Spell Impact 2.ogg" = 'thunder'
     "$tom/Spells/Firebuff 1.ogg" = 'charge'
-    "$tom/Spells/Firespray 1.ogg" = 'inferno'
+    "$tom/Spells/Ice Barrage 1.ogg" = 'frost'
+    "$tom/Spells/Ice Freeze 1.ogg" = 'chill'
     "$tom/Spells/Wave Attack 1.ogg" = 'gust'
     "$tom/Spells/Rock Meteor Throw 1.ogg" = 'crush'
     "$tom/Spells/Rock Wall 1.ogg" = 'stomp'
@@ -49,6 +53,20 @@ $sources = @{
     'impact_heavy_dull_2.wav' = 'power'
     'human_gulp.wav' = 'potion'
   }
+  'inteface_sfx_pack_1_wav.zip' = @{
+    'Wav/Cursor_tones/cursor_style_2.wav' = 'ui-cursor'
+    'Wav/Confirm_tones/style2/confirm_style_2_001.wav' = 'ui-confirm'
+    'Wav/Back_tones/style2/back_style_2_001.wav' = 'ui-back'
+    'Wav/Error_tones/style2/error_style_2_001.wav' = 'ui-error'
+  }
+  'Battle Background Music Vol 1.zip' = @{
+    'Battle Background Music Vol 1/Double Axe.wav' = 'music-double-axe'
+    'Battle Background Music Vol 1/Espada.wav' = 'music-espada'
+    'Battle Background Music Vol 1/Machado.wav' = 'music-machado'
+    'Battle Background Music Vol 1/Marreta.wav' = 'music-marreta'
+    'Battle Background Music Vol 1/Martelo.wav' = 'music-martelo'
+    'Battle Background Music Vol 1/Tambor.wav' = 'music-tambor'
+  }
 }
 
 $count = 0
@@ -61,8 +79,11 @@ try {
         if ($null -eq $entry) { throw "Missing clip: $archive / $entryName" }
         $raw = Join-Path $work ([IO.Path]::GetFileName($entryName))
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $raw, $true)
-        $out = Join-Path $destination "$($sources[$archive][$entryName]).mp3"
-        ffmpeg -loglevel error -y -i $raw -t 3 -af 'afade=t=out:st=2.6:d=0.4' -ac 1 -b:a 96k $out
+        $name = $sources[$archive][$entryName]
+        $out = Join-Path $destination "$name.mp3"
+        if ($name -like 'music-*') { ffmpeg -loglevel error -y -i $raw -ac 2 -b:a 112k $out }
+        elseif ($name -like 'ui-*') { ffmpeg -loglevel error -y -i $raw -t 0.7 -af 'afade=t=out:st=0.55:d=0.15' -ac 1 -b:a 96k $out }
+        else { ffmpeg -loglevel error -y -i $raw -t 3 -af 'afade=t=out:st=2.6:d=0.4' -ac 1 -b:a 96k $out }
         if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed on $entryName" }
         $count++
       }

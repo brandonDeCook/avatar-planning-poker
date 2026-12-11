@@ -298,9 +298,10 @@ export function createTableView(container, { lite = false, onStory = () => {}, o
     for (const [id, person] of people) person.avatar.group.visible = !party.size || party.has(id);
   }
 
+  /** `fromId` emotes `name`: how long (s) they're busy acting it out. */
   function emote(fromId, name) {
     const person = people.get(fromId);
-    if (!person || !EMOJI[name]) return;
+    if (!person || !EMOJI[name]) return 0;
     if (!person.self) {
       const bubble = textSprite(EMOJI[name], { size: 64, height: 0.34, border: null });
       bubble.position.y = person.avatar.headTop + 0.45;
@@ -308,13 +309,15 @@ export function createTableView(container, { lite = false, onStory = () => {}, o
       person.bubbles.push({ sprite: bubble, age: 0 });
     }
     // They act it out (a clip of its own, or a pose with something said while the bubble's up); everyone looks.
-    if (EMOTE_CLIPS[name]) person.avatar.act(EMOTE_CLIPS[name]);
+    let seconds;
+    if (EMOTE_CLIPS[name]) seconds = person.avatar.act(EMOTE_CLIPS[name]);
     else {
-      person.avatar.gesture(name);
+      seconds = Math.max(person.avatar.gesture(name), EMOTE_SECONDS);
       person.talk = EMOTE_SECONDS;
       person.avatar.play(CLIPS.talk);
     }
     focus = { id: fromId, until: time + FOCUS_SECONDS };
+    return seconds;
   }
 
   function paper(fromId, targetId) {
@@ -462,7 +465,7 @@ export function createTableView(container, { lite = false, onStory = () => {}, o
       person.avatar.handPosition(hand);
       person.avatar.knucklePosition(knuckles);
       person.avatar.eyePosition(holderEye);
-      placeCard(person.card, { dt, camera, hand, knuckles, eye: holderEye, own: person.self, flat: id === meId });
+      placeCard(person.card, { dt, hand, knuckles, eye: holderEye, own: person.self });
 
       for (const b of person.bubbles) {
         b.age += dt;

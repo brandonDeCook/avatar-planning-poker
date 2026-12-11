@@ -153,6 +153,20 @@ The user's flow (2026-12-10), docs/game-design.md "A round":
   different rooms against a server on the runner; it fails on page errors or
   a runaway frame loop (checked: it catches the 2026-12-11 fight leak).
 
+## M5.1 After polish (2026-12-11, uncommitted)
+
+- The dragon 20 % bigger again (9.36 m). Laid cards stay flat on the table,
+  all the same size (no standing up and growing).
+- Fight music (six looping tracks, one a fight) and JRPG menu tones.
+- Cure and Cura tested through the rules, the server and the browser
+  (they worked; a heal now says what it did, and a refused command no
+  longer leaves the menu stuck).
+- The dragon's Frost Breath (one move in eight): hurts everyone and chills
+  them, gauges at half speed for 20 s. Protocol 7.
+- ⚡ Party Attack (after Omori): Energy fills as the monster hits the
+  party; full, everyone strikes at once for 3× their Attack.
+- No emote spam: wait for your avatar to finish the last one.
+
 ## M6 Deploy
 
 - Azure setup (docs/deployment.md): the user runs the `az` commands.

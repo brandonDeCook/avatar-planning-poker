@@ -19,10 +19,10 @@
  * of hitters and a party of healers fight about as long.
  */
 export const ROLES = {
-  fighter: { name: 'Fighter', icon: '⚔️', hp: 210, fill: 4.5, threat: 1700, skills: ['attack', 'power', 'defend', 'potion'] },
-  healer: { name: 'Healer', icon: '✚', hp: 170, fill: 4.8, threat: 250, skills: ['attack', 'cure', 'cura', 'raise', 'defend', 'potion'] },
-  mage: { name: 'Mage', icon: '🔥', hp: 160, fill: 5.2, threat: 1750, skills: ['attack', 'fire', 'thunder', 'defend', 'potion'] },
-  tank: { name: 'Tank', icon: '🛡️', hp: 300, fill: 5.6, threat: 300, skills: ['attack', 'provoke', 'wall', 'defend', 'potion'] },
+  fighter: { name: 'Fighter', icon: '⚔️', hp: 210, fill: 4.5, threat: 1700, skills: ['attack', 'power', 'defend', 'potion', 'party'] },
+  healer: { name: 'Healer', icon: '✚', hp: 170, fill: 4.8, threat: 250, skills: ['attack', 'cure', 'cura', 'raise', 'defend', 'potion', 'party'] },
+  mage: { name: 'Mage', icon: '🔥', hp: 160, fill: 5.2, threat: 1750, skills: ['attack', 'fire', 'thunder', 'defend', 'potion', 'party'] },
+  tank: { name: 'Tank', icon: '🛡️', hp: 300, fill: 5.6, threat: 300, skills: ['attack', 'provoke', 'wall', 'defend', 'potion', 'party'] },
 };
 /** The order roles are dealt in, so any party has the useful ones first: a party of 4 has one of each. */
 const DEAL = ['fighter', 'healer', 'mage', 'tank', 'fighter', 'healer', 'mage', 'tank', 'fighter', 'mage'];
@@ -48,7 +48,19 @@ export const SKILLS = {
   wall: { name: 'Shield Wall', target: 'party', kind: 'buff', guard: 0.5, cooldown: 3 },
   defend: { name: 'Defend', target: 'self', kind: 'buff', guard: 0.5 },
   potion: { name: 'Potion', target: 'ally', kind: 'heal', heal: 0.5, uses: 2 },
+  // Everyone standing strikes at once, `power` times their own Attack: anyone can call it once the party's ENERGY is full.
+  party: { name: 'Party Attack', target: 'enemy', kind: 'party', power: 3 },
 };
+
+/**
+ * The party's Energy (a suggestion from Omori, 2026-12-11): every blow the
+ * monster lands on the party adds one; full, anyone can call a Party
+ * Attack, which spends it all. Full is `max` for a party of four, √(n/4)
+ * times that for n (`energyMax`): a bigger party is swung at more often,
+ * so it would fill sooner, and more join in. About twice a fight.
+ */
+export const ENERGY = { max: 12 };
+export const energyMax = heroes => Math.max(4, Math.round(ENERGY.max * Math.sqrt(heroes / 4)));
 
 /**
  * The monsters: the orc bursts into the tavern, the dragon swoops down on
@@ -61,7 +73,8 @@ export const SKILLS = {
 export const MONSTERS = {
   orc: {
     name: 'Orc Brute',
-    toughness: 1,
+    // A little more to it than the party's threat: the Party Attack takes about a seventh off (the balance sim).
+    toughness: 1.15,
     fill: 4.2,
     enrage: { at: 0.5, fill: 0.8 },
     moves: [
@@ -73,17 +86,22 @@ export const MONSTERS = {
   },
   dragon: {
     name: 'Bone Dragon',
-    toughness: 1,
+    // Less to it: the breath's chill slows the whole party's damage, more than the Party Attack makes up (the balance sim). It breathes one move in eight (the user).
+    toughness: 0.85,
     fill: 4.4,
     enrage: { at: 0.5, fill: 0.8 },
     moves: [
       { id: 'claw', name: 'Rending Claw', target: 'one', power: 58, weight: 5 },
       { id: 'gust', name: 'Tail Slam', target: 'all', power: 26, weight: 2 },
-      { id: 'inhale', name: 'Takes a Deep Breath', charge: 'inferno', weight: 1.4 },
+      { id: 'inhale', name: 'Takes a Deep Breath', charge: 'frost', weight: 1 },
     ],
-    charged: { inferno: { id: 'inferno', name: 'Soulfire', target: 'all', power: 80 } },
+    // A frost bone dragon (the user, 2026-12-11): its breath hurts and chills everyone (SLOW).
+    charged: { frost: { id: 'frost', name: 'Frost Breath', target: 'all', power: 50, slows: true } },
   },
 };
+
+/** Chilled by a `slows` move: your gauge fills at this pace for this long (ms), however many times it lands. */
+export const SLOW = { rate: 0.5, ms: 20000 };
 
 /** Damage rolls this much either way; a physical blow is critical this often, for this much more. */
 const SPREAD = 0.1;
@@ -123,6 +141,27 @@ const PRESSURE = [0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15];
 
 const gauge = (seconds, rand) => seconds * 1000 * (0.92 + rand() * 0.16);
 
+/** When `hero`'s gauge, `need` ms short of full at the normal pace, fills from `from` (slower while they're chilled). */
+function readyFrom(hero, from, need) {
+  const chill = Math.max(0, (hero.slowUntil ?? 0) - from);
+  const slowNeed = chill * SLOW.rate;
+  return need <= slowNeed ? from + need / SLOW.rate : from + chill + need - slowNeed;
+}
+
+/** How far `hero`'s gauge is from full at `now`, in ms at the normal pace (its time left, less what the chill stretches): the bar's length. */
+export function gaugeLeft(hero, now) {
+  if (hero.readyAt === null || hero.readyAt <= now) return 0;
+  const chilled = Math.max(0, Math.min(hero.readyAt, hero.slowUntil ?? 0) - now);
+  return hero.readyAt - now - chilled + chilled * SLOW.rate;
+}
+
+/** Chills `hero` from `now`: whatever's left of their gauge fills at half pace for SLOW.ms (a full one stays full). */
+function chill(hero, now) {
+  const need = gaugeLeft(hero, now);
+  hero.slowUntil = now + SLOW.ms;
+  if (need > 0) hero.readyAt = readyFrom(hero, now, need);
+}
+
 export function startBattle({ monster, heroes, now, rand }) {
   const roles = dealRoles(heroes.length, rand);
   const m = MONSTERS[monster];
@@ -136,6 +175,8 @@ export function startBattle({ monster, heroes, now, rand }) {
     readyAt: now + gauge(monsterFill(monster, heroes.length, false), rand),
     charging: null,
     wall: 0,
+    energy: 0,
+    energyMax: energyMax(heroes.length),
     heroes: heroes.map(({ id, name }, i) => {
       const role = ROLES[roles[i]];
       return {
@@ -149,6 +190,7 @@ export function startBattle({ monster, heroes, now, rand }) {
         used: {},
         taunt: 0,
         defending: false,
+        slowUntil: 0,
       };
     }),
     log: [],
@@ -189,6 +231,7 @@ export function check(battle, id, skill, target, now) {
   const s = SKILLS[skill];
   if (!s || !ROLES[hero.role].skills.includes(skill) || (hero.cooldowns[skill] ?? 0) > 0) return 'bad-request';
   if (s.uses && (hero.used[skill] ?? 0) >= s.uses) return 'bad-request';
+  if (s.kind === 'party' && battle.energy < battle.energyMax) return 'bad-request';
   if (s.target === 'ally' || s.target === 'fallen') {
     const t = battle.heroes.find(h => h.id === target);
     if (!t || (s.target === 'ally' ? t.hp <= 0 : t.hp > 0)) return 'bad-request';
@@ -208,7 +251,14 @@ export function act(battle, id, { skill, target } = {}, now, rand) {
   // Defending lasts until your next turn.
   hero.defending = skill === 'defend';
   const targets = [];
-  if (s.target === 'enemy') {
+  if (s.kind === 'party') {
+    const joined = alive(battle).map(h => h.id);
+    const amount = alive(battle).reduce((n, h) => n + roll(SKILLS.attack.power[h.role] * s.power, rand), 0);
+    battle.energy = 0;
+    targets.push({ id: 'monster', amount, crit: false });
+    record(battle, now, { actor: id, skill, targets, joined });
+    hurtMonster(battle, amount, now, rand);
+  } else if (s.target === 'enemy') {
     const crit = s.kind === 'physical' && rand() < CRIT.chance;
     const amount = roll(typeof s.power === 'object' ? s.power[hero.role] : s.power, rand, crit);
     targets.push({ id: 'monster', amount, crit });
@@ -221,7 +271,7 @@ export function act(battle, id, { skill, target } = {}, now, rand) {
         const before = t.hp;
         t.hp = Math.min(t.maxHp, t.hp + Math.round(t.maxHp * s.heal));
         // Back up: the gauge starts again.
-        if (before <= 0) t.readyAt = now + gauge(ROLES[t.role].fill, rand);
+        if (before <= 0) t.readyAt = readyFrom(t, now, gauge(ROLES[t.role].fill, rand));
         targets.push({ id: t.id, amount: t.hp - before, raised: before <= 0 });
       }
     } else if (skill === 'defend') {
@@ -235,7 +285,7 @@ export function act(battle, id, { skill, target } = {}, now, rand) {
     }
     record(battle, now, { actor: id, skill, targets });
   }
-  hero.readyAt = now + gauge(ROLES[hero.role].fill, rand);
+  hero.readyAt = readyFrom(hero, now, gauge(ROLES[hero.role].fill, rand));
   return true;
 }
 
@@ -283,10 +333,12 @@ function monsterTurn(battle, now, rand) {
         h.readyAt = null;
         h.taunt = 0;
         h.defending = false;
-      }
+        h.slowUntil = 0;
+      } else if (move.slows) chill(h, now);
       return { id: h.id, amount, ko: h.hp === 0, guarded: guard > 0 || h.defending };
     });
     record(battle, now, { actor: 'monster', skill: move.id, targets });
+    if (targets.length) battle.energy = Math.min(battle.energyMax, battle.energy + 1);
     if (!alive(battle).length) battle.result = 'lost';
   }
   battle.readyAt = now + gauge(monsterFill(battle.monster, battle.heroes.length, battle.enraged), rand);
@@ -300,6 +352,7 @@ export function autoChoice(battle, id) {
   // Low, and no healer to count on: drink a potion.
   const healer = standing.some(h => h.role === 'healer' && h !== hero);
   if (hero.hp < hero.maxHp * (healer ? 0.25 : 0.4) && ready('potion')) return { skill: 'potion', target: id };
+  if (battle.energy >= battle.energyMax) return { skill: 'party' };
   // Marked for the big one (or it hits everyone) and no Shield Wall up: brace.
   const marked = battle.charging && (battle.charging.target === id || battle.charging.target === null);
   if (marked && !battle.wall && hero.role !== 'tank' && !standing.some(h => h.taunt > 0)) return { skill: 'defend' };

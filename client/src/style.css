@@ -262,6 +262,19 @@ input, select {
 .partyRow.down .heroHp { color: #ff8a80; }
 .atb { height: 10px; border: 2px solid #0b1030; border-radius: 6px; background: #0b1030; overflow: hidden; }
 .atb span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #b08a1c, #ffe36b); }
+/* Chilled by the dragon's Frost Breath: a ❄ by the name and an icy gauge, crawling at half speed. */
+.partyRow .chill { display: none; color: #bfeaff; }
+.partyRow.chilled .chill { display: inline; }
+.partyRow.chilled .atb span { background: linear-gradient(90deg, #4d8fc9, #d8f4ff); }
+/* The party's Energy (a Party Attack once full): a bar over the party, glowing when it's ready. */
+.energyRow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; margin-bottom: 4px; font-size: 0.85em; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #cfd8ff; }
+.energyBar { height: 8px; border: 2px solid #0b1030; border-radius: 6px; background: #0b1030; overflow: hidden; }
+.energyBar span { display: block; height: 100%; background: linear-gradient(90deg, #b5359a, #ff7ad9); transition: width 0.3s; }
+.energyRow.full { color: #ffe36b; }
+.energyRow.full .energyBar span { background: linear-gradient(90deg, #ff9d2e, #fff27a); animation: energyGlow 0.8s ease-in-out infinite alternate; }
+.battleHud .command.charged { background: linear-gradient(90deg, rgba(255, 157, 46, 0.45), rgba(255, 242, 122, 0.3)); animation: energyGlow 0.8s ease-in-out infinite alternate; }
+@keyframes energyGlow { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+@media (prefers-reduced-motion: reduce) { .energyRow.full .energyBar span, .battleHud .command.charged { animation: none; } .energyBar span { transition: none; } }
 .atb.full span { background: #fff6a8; box-shadow: 0 0 8px #fff36b; }
 .battleHud .commands { padding: 8px; display: grid; gap: 4px; min-width: 180px; max-height: 52vh; overflow-y: auto; }
 .battleHud .commands .label { color: #cfd8ff; opacity: 1; }

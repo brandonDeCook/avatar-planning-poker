@@ -97,9 +97,9 @@ Scenery only: every screen runs its own, nothing goes through the server
   down, a little slower than everyone else's (0.45 s reach, 0.8 s down).
 - At the reveal each player in turn (0.16 s apart, from seat 0) **reaches out
   and lays the card face up** in front of them (0.45 s, an arc from hand to
-  table); then it **stands up and turns to face you**, bigger the further
-  away it is (up to 1.5×), so you can read it from across the table. Your
-  own stays flat in front of you (in either view). Who said what is in the
+  table), where it **stays flat**, every card the same size (0.42 of the
+  card picture, 13 × 19 cm; 2026-12-11, the user: standing up and growing
+  to face you made them big and off the table). Who said what is in the
   HUD too (the result panel and the list of who's in).
 - Heads turn to whoever just did something (picked up or put back a card,
   sent an emote) for 2.5 s; otherwise everyone glances at someone, or the
@@ -201,8 +201,11 @@ if the host leaves, the person who's been in longest takes over.
 ## Reactions
 
 Anyone can send an emote (👋 👍 😂 🤦 🎉; 🤔 dropped by the user, 2026-12-11): a bubble over their head for 2.6 s,
-and their avatar acts it out. Emotes are passed on, never stored, and
-rate-limited (2 a second).
+and their avatar acts it out. Emotes are passed on, never stored. No
+spamming (the user, 2026-12-11): your emote buttons are off until your
+avatar has finished acting the last one out (a wave or a laugh 2.6 s, the
+clips 3.1–3.9 s), and the server refuses one sooner than 2.4 s after your
+last (`EMOTE_GAP_MS`).
 
 - Acted out by Mixamo clips (the user's download, 2026-12-10), blended in
   and back to sitting over 0.4 s: 👋 a wave (2.6 s), 👍 a thumbs up, 🤦 a
@@ -288,9 +291,16 @@ so a party of four has one of each.
 | Role | HP | Gauge (s) | Commands |
 |---|---|---|---|
 | ⚔️ Fighter | 210 | 4.5 | Attack 62, Power Strike 145 (every 3rd turn), Defend, Potion |
-| ✚ Healer | 170 | 4.8 | Attack 24, Cure 45 %, Cura 25 % to all (every 3rd turn), Raise 40 % (every 4th), Defend, Potion |
+| ✚ Healer | 170 | 4.8 | Attack 24, Cure 45 %, Cura 25 % to all standing (every 3rd turn), Raise 40 % (every 4th), Defend, Potion |
 | 🔥 Mage | 160 | 5.2 | Attack 24, Fire 82, Thunder 175 (every 3rd turn), Defend, Potion |
 | 🛡️ Tank | 300 | 5.6 | Attack 42, Provoke (its next 2 blows at one hero are at you), Shield Wall (its next blow does half, to everyone; every 4th turn), Defend, Potion |
+
+Everyone also has **⚡ Party Attack** (a suggestion from Omori, 2026-12-11):
+every blow the monster lands on the party adds one **Energy**; full (12
+for a party of four, √(n/4) times that for n: 4 to 19), anyone whose
+gauge is full can call it, and everyone standing runs in and strikes at
+once for 3× their own Attack (about 450 with four), spending it all. About
+twice a fight. A heal says what it really did ("+72", or "already well").
 
 Every gauge fills ±8 % at random. Defend halves the blows on you till your next turn; a tank takes
 25 % less of every blow; a Potion heals half (two a fight). Damage rolls
@@ -301,11 +311,18 @@ pick a command, even if you've left (the monster keeps swinging).
 | Monster | Gauge (s, 4 heroes) | Moves (weight) | Wind-up |
 |---|---|---|---|
 | Orc Brute | 4.2 | Axe Chop 62 at one (5), Ground Stomp 30 at all (2) | Winds Up (1.4), then Crushing Blow 165 at one |
-| Bone Dragon | 4.4 | Rending Claw 58 at one (5), Tail Slam 26 at all (2) | Takes a Deep Breath (1.4), then Soulfire 80 at all |
+| Bone Dragon | 4.4 | Rending Claw 58 at one (5), Tail Slam 26 at all (2) | Takes a Deep Breath (1, so one move in eight), then **Frost Breath** 50 at all, and everyone it hits is **chilled** |
+
+**Chilled** (the dragon's a frost bone dragon, the user, 2026-12-11): for
+20 s your gauge fills at half speed (`SLOW`); a full one stays full, and a
+second breath starts the 20 s again. A ❄ by your name, an icy gauge, and
+an icy ring round your feet while it lasts.
 
 A wind-up shows who it's aimed at, time for a Provoke or a Shield Wall.
 Its hit points are the party's threat (fighter 1,700, mage 1,750, tank 300,
-healer 250, rounded to 10), so any party fights about as long. A bigger
+healer 250) times its toughness (the orc 1.15, for the Party Attack; the
+dragon 0.85, its chill slowing the party more than that), rounded to 10,
+so any party fights about as long. A bigger
 party is more to swing at: the monster's gauge is √(4/n) times as long,
 its blows at one hero √(n/4) times as hard, at everyone √(4/n) times, and
 by party size ×0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15. At half its
@@ -322,10 +339,22 @@ inside it; the dragon (7.8 m nose to tail) circles over the clearing while
 you vote, the camera looking up at it, then swoops down and lands across
 the clearing to fight. In the fight the party stands in rows of up to five,
 the monster across from them (heroes swing from 2.3 m off the orc's middle,
-4.8 m off the dragon's): fighters and tanks run in and swing, mages throw fire
+5.8 m off the dragon's; the dragon is 9.36 m long, 20 % bigger twice at the
+user's asking): fighters and tanks run in and swing, mages throw fire
 or call down lightning, healers' spells sparkle green, numbers pop up, and
 the screen shakes on the big blows. At the bottom, a Final Fantasy-blue
 party window (each hero's role, hit points and gauge) and your commands
-(number keys pick them; Esc backs out of picking a target). Its sounds load
-the first time a monster turns up, and so do its animations (Mixamo,
-docs/assets.md).
+(number keys pick them; Esc backs out of picking a target), with the
+party's Energy over it. The menu ticks as you point at a command, chimes
+as you pick one, goes lower going back, and buzzes at one that's resting
+(Interface SFX Pack 1). If the server turns your command down (your Cure's
+target fell first), the menu comes back rather than waiting for a gauge
+that won't refill. Its sounds load the first time a monster turns up, and
+so do its animations (Mixamo, docs/assets.md).
+
+**Music** (the user's Battle Background Music Vol 1, 2026-12-11): while
+the fight's on, one of its six tracks (never the same one twice running)
+plays in place of the scene's background, looping, at about -32 LUFS (a
+little over the tavern's, under the fanfares); it fades in over 0.8 s and
+out under the victory or defeat fanfare. Only the next fight's track is
+fetched, while the table votes (about 1.2 MB).

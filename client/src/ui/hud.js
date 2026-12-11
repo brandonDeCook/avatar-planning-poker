@@ -1,4 +1,4 @@
-import { EMOTES, MAX_PEOPLE, PAPER_COOLDOWN_MS, SCENES } from '../../../shared/constants.js';
+import { EMOTE_GAP_MS, EMOTES, MAX_PEOPLE, PAPER_COOLDOWN_MS, SCENES } from '../../../shared/constants.js';
 import { DECKS } from '../../../shared/decks.js';
 import { EMOJI } from '../render/tableView.js';
 import { createBattleHud } from './battleHud.js';
@@ -37,6 +37,15 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
   let paperTarget = '';
   let paperReadyAt = 0;
   let paperTimer = null;
+  /** Emotes wait for the last to be acted out (EMOTE_GAP_MS): until then (performance.now() ms) the buttons are off. */
+  let emoteReadyAt = 0;
+  let emoteTimer = null;
+  function emoteWait(ms) {
+    emoteReadyAt = performance.now() + ms;
+    clearTimeout(emoteTimer);
+    emoteTimer = setTimeout(render, ms + 20);
+    render();
+  }
   let noticeTimer = null;
   let countdownTimer = null;
   let revealDeadline = 0;
@@ -310,8 +319,11 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
     const canThrow = seated && voting && targets.length > 0;
     if (!canThrow) paperOpen = false;
     if (!targets.some(p => p.id === paperTarget)) paperTarget = targets[0]?.id ?? '';
+    const emoting = performance.now() < emoteReadyAt;
     const emotes = h('div.emotes', EMOTES.map(e => h('button.emote', {
-      type: 'button', title: e, 'aria-label': e.replaceAll('-', ' '), onclick: () => actions.emote(e),
+      type: 'button', title: emoting ? 'Wait for your avatar to finish' : e, 'aria-label': e.replaceAll('-', ' '), disabled: emoting,
+      // Off at once (till the room's echo says how long it takes), so a double click can't send two.
+      onclick: () => { actions.emote(e); emoteWait(EMOTE_GAP_MS + 1000); },
     }, EMOJI[e])), h('button.small', {
       type: 'button', disabled: !canThrow, 'aria-expanded': String(paperOpen),
       title: 'Toss a paper ball to someone still thinking',
@@ -344,6 +356,12 @@ export function createHud(root, { actions, audio, onLeave, onView, onMagic = () 
   }
 
   return {
+    /** Someone emoted, taking `seconds` to act it out: if it's you, the buttons wait that long. */
+    emoted(from, seconds) {
+      if (from === state?.you?.id) emoteWait((seconds || EMOTE_GAP_MS / 1000) * 1000);
+    },
+    /** The server turned something down (only the fight's menu waits on an answer). */
+    refused: () => battle.refused(),
     setState(s) {
       const changedRound = state?.code !== s.code || state?.round.number !== s.round.number;
       if (changedRound) { paperOpen = false; notice.hidden = true; }

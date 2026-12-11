@@ -13,11 +13,29 @@ export const SOUND_FILES = {
  */
 export const BATTLE_SOUNDS = Object.fromEntries([
   'door', 'monster', 'battle', 'victory', 'defeat', 'leave', 'heal', 'cast', 'roar', 'ready', 'guard', 'provoke',
-  'fire', 'thunder', 'charge', 'inferno', 'gust', 'crush', 'stomp', 'smash', 'power', 'potion',
+  'fire', 'thunder', 'charge', 'frost', 'chill', 'gust', 'crush', 'stomp', 'smash', 'power', 'potion',
 ].map(name => [name, [`battle/${name}.mp3`]]).concat([
   ['swing', ['battle/swing-1.mp3', 'battle/swing-2.mp3']],
   ['hit', ['battle/hit-1.mp3', 'battle/hit-2.mp3', 'battle/hit-3.mp3']],
+  // The fight menu's tones (battleHud.js).
+  ...['cursor', 'confirm', 'back', 'error'].map(name => [name, [`battle/ui-${name}.mp3`]]),
 ]));
+/**
+ * The fight's music (the user's Battle Background Music Vol 1, 2026-12-11):
+ * a track a fight, never the same one twice running, in place of the
+ * scene's background while the fight's on. Each is made to loop as it is
+ * (`seconds` long, no fade-out); `gain` brings all six to about -32 LUFS,
+ * a little over the tavern's background and under the fanfares. Only the
+ * next fight's track is fetched, while the table votes.
+ */
+export const MUSIC = [
+  { file: 'battle/music-double-axe.mp3', seconds: 88, gain: 0.115 },
+  { file: 'battle/music-espada.mp3', seconds: 80, gain: 0.111 },
+  { file: 'battle/music-machado.mp3', seconds: 91.03449, gain: 0.112 },
+  { file: 'battle/music-marreta.mp3', seconds: 100.173923, gain: 0.127 },
+  { file: 'battle/music-martelo.mp3', seconds: 97.62712, gain: 0.115 },
+  { file: 'battle/music-tambor.mp3', seconds: 82.758639, gain: 0.106 },
+];
 /**
  * Each scene's background (the user's picks, 2026-12-10; scripts/import-ambience.ps1)
  * and its gain: both come out at the same quiet level, about 12 dB under a
@@ -29,8 +47,9 @@ export const AMBIENCE = {
 };
 const KEY = 'poker.muted';
 const MASTER = 0.65;
-/** Seconds the background takes to come in, or to give way to another. */
+/** Seconds the background takes to come in, or to give way to another; the fight's music comes in quicker. */
 const AMBIENCE_FADE = 2;
+const MUSIC_FADE = 0.8;
 
 /**
  * A clip made to loop without a seam: its ends trimmed (an MP3's padding)
@@ -63,12 +82,36 @@ export function createAudio() {
   let master = null;
   const buffers = new Map();
   const playing = new Set();
-  const volumes = { card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3, story: 0.35, ready: 0.2, monster: 0.35, battle: 0.3, victory: 0.35, defeat: 0.3, leave: 0.3, door: 0.4 };
+  const volumes = {
+    card: 0.45, tick: 0.2, reveal: 0.45, consensus: 0.3, paper: 0.3, story: 0.35, ready: 0.2, monster: 0.35, battle: 0.3, victory: 0.35, defeat: 0.3, leave: 0.3, door: 0.4,
+    frost: 0.3, chill: 0.2, cursor: 0.6, confirm: 0.35, back: 0.45, error: 0.35,
+  };
   let battleLoaded = false;
   /** The scene whose background should play (null: none), what's playing, and the one loop kept decoded. */
   let wanted = null;
   let ambience = null;
   let loop = null;
+  /** The fight's track while one's on (its file), the last one played, and the next fight's (fetched ahead). */
+  let fight = null;
+  let lastTrack = null;
+  let nextTrack = null;
+  /** Bytes fetched ahead (the next fight's track), used once. */
+  const fetched = new Map();
+  const get = file => fetch(`${import.meta.env.BASE_URL}sounds/${file}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  function bytes(file) {
+    const ahead = fetched.get(file);
+    fetched.delete(file);
+    return ahead ?? get(file);
+  }
+  const background = key => AMBIENCE[key] ?? MUSIC.find(m => m.file === key);
+  function pickTrack() {
+    const options = MUSIC.filter(m => m !== lastTrack);
+    const track = options[Math.floor(Math.random() * options.length)];
+    const ahead = get(track.file);
+    ahead.catch(() => fetched.delete(track.file));
+    fetched.set(track.file, ahead);
+    return track;
+  }
 
   function fadeOut(a) {
     const now = context.currentTime;
@@ -78,21 +121,22 @@ export function createAudio() {
     a.source?.stop(now + AMBIENCE_FADE);
   }
 
-  /** Brings the wanted scene's background in (and the old one out), loading it the first time. */
+  /** Brings the wanted background in (the fight's music, else the scene's) and the old one out, loading it the first time. */
   function updateAmbience() {
-    if (!context || ambience?.scene === wanted) return;
+    const key = fight ?? wanted;
+    if (!context || ambience?.key === key) return;
     if (ambience) fadeOut(ambience);
-    ambience = wanted && !muted ? { scene: wanted } : null;
+    ambience = key && !muted ? { key } : null;
     if (!ambience) return;
     const mine = ambience;
-    const { file, gain } = AMBIENCE[wanted];
-    // One decoded minute is about 20 MB: keep only this scene's.
-    const ready = loop?.scene === wanted ? Promise.resolve(loop.buffer)
-      : fetch(`${import.meta.env.BASE_URL}sounds/${file}`)
-        .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .then(bytes => context.decodeAudioData(bytes))
+    const { file, gain, seconds } = background(key);
+    // One decoded minute is about 20 MB: keep only the one playing.
+    const ready = loop?.key === key ? Promise.resolve(loop.buffer)
+      : bytes(file)
+        .then(data => context.decodeAudioData(data))
         .then((buffer) => {
-          loop = { scene: mine.scene, buffer: seamless(context, buffer) };
+          // A track loops as it is; a recorded background needs its ends blended.
+          loop = { key, buffer: seconds ? buffer : seamless(context, buffer) };
           return loop.buffer;
         });
     ready.then((buffer) => {
@@ -100,13 +144,18 @@ export function createAudio() {
       mine.source = context.createBufferSource();
       mine.source.buffer = buffer;
       mine.source.loop = true;
+      if (seconds) {
+        // Some browsers decode an MP3 with a sliver of padding first (Chrome doesn't): loop the track itself, not the padding.
+        mine.source.loopStart = Math.max(0, Math.min(0.03, buffer.duration - seconds));
+        mine.source.loopEnd = mine.source.loopStart + Math.min(seconds, buffer.duration);
+      }
       mine.gain = context.createGain();
       mine.gain.gain.setValueAtTime(0, context.currentTime);
-      mine.gain.gain.linearRampToValueAtTime(gain, context.currentTime + AMBIENCE_FADE);
+      mine.gain.gain.linearRampToValueAtTime(gain, context.currentTime + (seconds ? MUSIC_FADE : AMBIENCE_FADE));
       mine.source.connect(mine.gain).connect(master);
       mine.source.onended = () => { mine.source.disconnect(); mine.gain.disconnect(); };
-      // Somewhere in the loop, not always its first second.
-      mine.source.start(0, Math.random() * buffer.duration);
+      // Music from its start; a background somewhere in the loop, not always its first second.
+      mine.source.start(0, seconds ? mine.source.loopStart : Math.random() * buffer.duration);
     }).catch(() => {}); // Silence is fine.
   }
 
@@ -157,11 +206,23 @@ export function createAudio() {
       try { window.localStorage.setItem(KEY, String(muted)); } catch { /* Storage is optional. */ }
       return muted;
     },
-    /** A monster's here: its sounds, once. */
+    /** A monster's here: its sounds, once, and the next fight's music fetched ahead. */
     loadBattle() {
+      if (!fight && !nextTrack) nextTrack = pickTrack();
       if (battleLoaded) return;
       battleLoaded = true;
       if (context) load(BATTLE_SOUNDS);
+    },
+    /** The fight's on (its music in place of the scene's background) or over. */
+    battleMusic(on) {
+      if (on === !!fight) return;
+      if (on) {
+        nextTrack ??= pickTrack();
+        fight = nextTrack.file;
+        lastTrack = nextTrack;
+        nextTrack = null;
+      } else fight = null;
+      updateAmbience();
     },
     /** The background for scene `id` (null: none, e.g. back at the title). */
     setScene(id) {

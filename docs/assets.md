@@ -184,10 +184,17 @@ it (on the chair), turns it to face the table, drops the finger-tip bones
   on the spot (the hips keep their height, not their steps).
   `anims/battle.glb`, about 410 kB, loaded the first time a monster turns
   up; until it's in, the fight plays the library's clips.
-- **Sounds**: 27 short mono MP3s (371 kB) in `public/sounds/battle/`, made
-  by `scripts/import-battle-sounds.ps1` from the user's packs (TomMusic's
-  Free Fantasy SFX, the 400 Sounds Pack, 96 Extra SFX), at most 3 s each;
-  loaded the first time a monster turns up.
+- **Sounds**: 32 short mono MP3s (about 470 kB) in `public/sounds/battle/`,
+  made by `scripts/import-battle-sounds.ps1` from the user's packs
+  (TomMusic's Free Fantasy SFX, with Ice Barrage and Ice Freeze for the
+  Frost Breath; the 400 Sounds Pack; 96 Extra SFX), at most 3 s each, and
+  the menu's four tones from ObsydianX's Interface SFX Pack 1
+  (`inteface_sfx_pack_1_wav.zip`, CC0, style 2, cut to 0.7 s); loaded the
+  first time a monster turns up.
+- **Music**: Battle Background Music Vol 1 (the user's, 2026-12-11), all
+  six tracks whole (80–100 s, made to loop, no fade) as 112 kbps stereo
+  MP3s, 1.1–1.4 MB each (7.6 MB in all), `battle/music-*.mp3`; one fetched
+  a fight (audio.js `MUSIC`).
 
 ## Getting the files
 

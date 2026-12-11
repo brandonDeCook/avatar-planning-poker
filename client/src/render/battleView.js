@@ -74,9 +74,9 @@ export const LOOKS = {
     lands: { Swing: 0.9, Crush: 0.8, Spin: 1.0 },
   },
   dragon: {
-    // 20 % bigger than first drawn (the user, 2026-12-11).
-    length: 7.8,
-    reach: 4.8,
+    // 20 % bigger than first drawn, twice (the user, 2026-12-11: "too small for a dragon").
+    length: 9.36,
+    reach: 5.8,
     lift: 1.8,
     names: { idle: 'Idle', walk: 'Walk', fly: 'Run', attack: 'Attack', attack2: 'Skill_Slam', hit: 'Hit', death: 'Die', windup: 'Idle', roar: 'Attack' },
     lands: { Attack: 0.55, Skill_Slam: 0.95 },
@@ -166,7 +166,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
   const camPos = new THREE.Vector3();
   const camLook = new THREE.Vector3();
   let camReady = false;
-  const marks = { taunt: new Map(), defend: new Map(), target: null, wall: null };
+  const marks = { taunt: new Map(), defend: new Map(), chill: new Map(), target: null, wall: null };
 
   const later = (seconds, fn) => timers.push({ at: time + seconds, fn });
   const avatarOf = id => people.get(id)?.avatar ?? null;
@@ -528,18 +528,68 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
     } else {
       monster.act(blow);
       const at = lands + 0.1;
+      if (move === 'frost') {
+        // Frost Breath: a stream of ice from its jaws to the party.
+        const mouth = monster.group.position.clone().add(_v.set(0, monster.height * 0.75, 0));
+        const party = place.arena.party;
+        const to = new THREE.Vector3(party.x, 1.2, party.z);
+        later(Math.max(0, at - 0.45), () => onSound('frost'));
+        for (let i = 0; i <= 8; i++) {
+          later(Math.max(0, at - 0.4) + i * 0.05, () => burst(mouth.clone().lerp(to, i / 8), i % 2 ? '#e8faff' : '#9fdcff', 1.2 + i * 0.25, 0.6));
+        }
+      }
       later(at, () => {
-        onSound(move === 'inferno' ? 'inferno' : move === 'gust' ? 'gust' : 'stomp');
-        shake = move === 'inferno' ? 0.6 : 0.4;
-        // Fire over the party, or dust at their feet.
+        if (move !== 'frost') onSound(move === 'gust' ? 'gust' : 'stomp');
+        shake = move === 'frost' ? 0.5 : 0.4;
+        // Frost over the party, or dust at their feet.
         for (const t of entry.targets) {
           const where = heroChest(t.id, new THREE.Vector3());
-          if (move === 'inferno') burst(where, '#ff7a1a', 2.4, 0.8);
-          else burst(where.setY(0.3), move === 'gust' ? '#cfe4ff' : '#b89a72', 1.6, 0.6);
+          if (move === 'frost') {
+            burst(where, '#bfeaff', 2.2, 0.8);
+            if (!t.ko) sparkle(where.setY(0.3), '#dff6ff');
+          } else burst(where.setY(0.3), move === 'gust' ? '#cfe4ff' : '#b89a72', 1.6, 0.6);
         }
+        if (move === 'frost') later(0.35, () => onSound('chill'));
       });
       for (const t of entry.targets) hitHero(t, at + 0.05);
     }
+  }
+
+  /** A Party Attack: everyone who joined runs in, a beat apart, and swings; then one big number for the lot. */
+  function partyAttack(entry, centre) {
+    onSound('charge');
+    let last = 0;
+    (entry.joined ?? [entry.actor]).forEach((id, i) => {
+      const h = heroes.get(id);
+      if (!h || h.down || !avatarOf(id)) return;
+      const start = i * 0.12;
+      const to = monster ? monster.group.position.clone().setY(0) : new THREE.Vector3();
+      to.add(h.home.clone().sub(to).setY(0).setLength(event.monster === 'orc' ? 1.6 : 2.3));
+      later(start, () => run(id, to, TIME.run, monster ? monster.group.position.clone() : null));
+      const [swing, lands] = act(h.role);
+      const done = Math.max(1, (models.clips.get(swing)?.duration ?? 1) - 0.3);
+      later(start + TIME.run, () => avatarOf(id)?.act({ clip: swing }));
+      later(start + TIME.run + Math.max(0, lands - 0.3), () => onSound('swing'));
+      last = Math.max(last, start + TIME.run + lands);
+      later(start + TIME.run + done, () => run(id, h.home, TIME.run + 0.1, null));
+      later(start + TIME.run * 2 + done + 0.15, () => {
+        const a = avatarOf(id);
+        if (!a || heroes.get(id)?.down) return;
+        a.group.rotation.y = h.facing;
+        a.play(stance(h.role), { fade: 0.2 });
+      });
+    });
+    later(last, () => {
+      const t = entry.targets[0];
+      if (!t || !monster) return;
+      popNumber(centre.clone().add(_v.set(0, monster.height * 0.45, 0)), `${t.amount}!`, '#ffd23f');
+      burst(centre, '#fff27a', 3.2, 0.7);
+      burst(centre, '#ff9d2e', 2.2, 0.5);
+      monster.act(monster.names.hit);
+      onSound('power');
+      later(0.08, () => onSound('smash'));
+      shake = 0.6;
+    });
   }
 
   function playHeroTurn(entry) {
@@ -549,6 +599,10 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
     if (!h || !avatar) return;
     const skill = SKILLS[entry.skill];
     const centre = monster ? monsterCentre(new THREE.Vector3()) : new THREE.Vector3();
+    if (skill.kind === 'party') {
+      partyAttack(entry, centre);
+      return;
+    }
     if (skill.target === 'enemy' && skill.kind === 'physical') {
       // Run in, swing, run back (FF style).
       const to = monster ? monster.group.position.clone().setY(0) : new THREE.Vector3();
@@ -694,9 +748,10 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
   function updateMarks() {
     const b = event?.battle;
     const fight = fighting() && b;
-    for (const [kind, color] of [['taunt', '#ff4a4a'], ['defend', '#6fb8ff']]) {
+    const has = { taunt: h => h.taunt > 0, defend: h => h.defending, chill: h => h.slowUntil > serverNow() };
+    for (const [kind, color] of [['taunt', '#ff4a4a'], ['defend', '#6fb8ff'], ['chill', '#c8f0ff']]) {
       const map = marks[kind];
-      const want = new Set(fight ? b.heroes.filter(h => h.hp > 0 && (kind === 'taunt' ? h.taunt > 0 : h.defending)).map(h => h.id) : []);
+      const want = new Set(fight ? b.heroes.filter(h => h.hp > 0 && has[kind](h)).map(h => h.id) : []);
       for (const [id, m] of map) {
         if (!want.has(id)) {
           m.removeFromParent();
@@ -707,6 +762,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
         if (!map.has(id)) {
           const m = ring(color);
           if (kind === 'defend') m.scale.setScalar(0.8);
+          if (kind === 'chill') m.scale.setScalar(1.2);
           root.add(m);
           map.set(id, m);
         }
@@ -735,7 +791,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
   }
 
   function clearMarks() {
-    for (const map of [marks.taunt, marks.defend]) {
+    for (const map of [marks.taunt, marks.defend, marks.chill]) {
       for (const m of map.values()) m.removeFromParent();
       map.clear();
     }
@@ -868,12 +924,13 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
           avatar.play(stance(heroes.get(id)?.role), { fade: 0.12 });
         }
       }
-      // Rings and markers follow whoever they're on.
-      for (const map of [marks.taunt, marks.defend]) {
+      // Rings and markers follow whoever they're on (a chill's thaws when it wears off: no message says so).
+      for (const map of [marks.taunt, marks.defend, marks.chill]) {
         for (const [id, m] of map) {
           const a = avatarOf(id);
           if (a) m.position.set(a.group.position.x, 0.03, a.group.position.z);
           m.rotation.z += dt;
+          if (map === marks.chill) m.visible = (event?.battle?.heroes.find(h => h.id === id)?.slowUntil ?? 0) > serverNow();
         }
       }
       if (marks.target && marks.targetId) {
