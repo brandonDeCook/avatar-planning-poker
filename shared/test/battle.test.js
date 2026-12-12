@@ -286,7 +286,8 @@ test('the stand-in choice heals the hurt and braces for the big one', () => {
 
 // The balance sim: parties of every size, everyone deciding in 0.8–3.3 s,
 // playing the stand-in choice. A fight should take about two minutes (the
-// user's call, 2026-12-11: 2–3 minutes with real people deciding), and a
+// user's call, 2026-12-11: 2–3 minutes with real people deciding; then both
+// monsters 15 % less health, so a minute and a half to two here), and a
 // party that plays sensibly should usually win.
 test('balance: about two minutes, and a sensible party usually wins', () => {
   const rand = dice(29);
@@ -314,7 +315,7 @@ test('balance: about two minutes, and a sensible party usually wins', () => {
       times.sort((x, y) => x - y);
       const median = times[times.length >> 1];
       assert.ok(wins / RUNS >= 0.7, `${monster} with ${n}: won ${wins} of ${RUNS}`);
-      assert.ok(median >= 100 && median <= 170, `${monster} with ${n}: median ${median} s`);
+      assert.ok(median >= 80 && median <= 170, `${monster} with ${n}: median ${median} s`);
     }
   }
 });

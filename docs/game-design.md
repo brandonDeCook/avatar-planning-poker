@@ -321,14 +321,16 @@ an icy ring round your feet while it lasts.
 A wind-up shows who it's aimed at, time for a Provoke or a Shield Wall.
 Its hit points are the party's threat (fighter 1,700, mage 1,750, tank 300,
 healer 250) times its toughness (the orc 1.15, for the Party Attack; the
-dragon 0.85, its chill slowing the party more than that), rounded to 10,
-so any party fights about as long. A bigger
+dragon 0.85, its chill slowing the party more than that; then both 15 %
+less, the user, 2026-12-11: the orc 0.98, the dragon 0.72), rounded to
+10, so any party fights about as long. A bigger
 party is more to swing at: the monster's gauge is √(4/n) times as long,
 its blows at one hero √(n/4) times as hard, at everyone √(4/n) times, and
 by party size ×0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15. At half its
 hit points it **enrages**: its gauge 20 % quicker. The balance sim (40
 fights per monster per party size, 1–10 heroes, playing sensibly) wins at
-least 70 % of the time, the median fight 100–170 s (about 115–140 s).
+least 70 % of the time (88–100 %), the median fight 80–170 s (the orc
+about 100–130 s, the dragon 88–98 s).
 
 **The end.** Everyone down: they faint, and 8 s later they wake up at the
 table. The monster beaten: it falls, the party dances, 8 s. Then the round

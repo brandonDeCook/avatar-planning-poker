@@ -73,8 +73,8 @@ export const energyMax = heroes => Math.max(4, Math.round(ENERGY.max * Math.sqrt
 export const MONSTERS = {
   orc: {
     name: 'Orc Brute',
-    // A little more to it than the party's threat: the Party Attack takes about a seventh off (the balance sim).
-    toughness: 1.15,
+    // A little more to it than the party's threat, for the Party Attack (the balance sim), then 15 % off (the user, 2026-12-11).
+    toughness: 1.15 * 0.85,
     fill: 4.2,
     enrage: { at: 0.5, fill: 0.8 },
     moves: [
@@ -86,8 +86,8 @@ export const MONSTERS = {
   },
   dragon: {
     name: 'Bone Dragon',
-    // Less to it: the breath's chill slows the whole party's damage, more than the Party Attack makes up (the balance sim). It breathes one move in eight (the user).
-    toughness: 0.85,
+    // Less to it: the breath's chill slows the whole party's damage, more than the Party Attack makes up (the balance sim). It breathes one move in eight (the user). Then 15 % off (the user, 2026-12-11).
+    toughness: 0.85 * 0.85,
     fill: 4.4,
     enrage: { at: 0.5, fill: 0.8 },
     moves: [
