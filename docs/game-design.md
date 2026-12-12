@@ -298,12 +298,14 @@ so a party of four has one of each.
 Everyone also has **⚡ Party Attack** (a suggestion from Omori, 2026-12-11):
 every blow the monster lands on the party adds one **Energy**; full (12
 for a party of four, √(n/4) times that for n: 4 to 19), anyone whose
-gauge is full can call it, and everyone standing runs in and strikes at
-once for 3× their own Attack (about 450 with four), spending it all. About
+gauge is full can call it, and everyone standing raises their hands and
+sends their energy, in their role's colour, into one orb above the party
+that grows as each arrives, then flies at the monster: 3× their own
+Attack (about 450 with four), spending it all, landing 2.2 s in. About
 twice a fight. A heal says what it really did ("+72", or "already well").
 
 Every gauge fills ±8 % at random. Defend halves the blows on you till your next turn; a tank takes
-25 % less of every blow; a Potion heals half (two a fight). Damage rolls
+25 % less of every blow; a Potion heals half (one a fight). Damage rolls
 ±10 %; a physical blow is critical 12 % of the time (×1.5). Nobody's turn
 is taken for them (the user, 2026-12-11): a full gauge waits until you
 pick a command, even if you've left (the monster keeps swinging).
@@ -341,10 +343,11 @@ less, the user, 2026-12-11: the orc 0.98, the dragon 0.72), rounded to
 party is more to swing at: the monster's gauge is √(4/n) times as long,
 its blows at one hero √(n/4) times as hard, at everyone √(4/n) times, and
 by party size ×0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15. At half its
-hit points it **enrages**: its gauge 20 % quicker. The balance sim (40
+hit points it **enrages**: it roars, its gauge 20 % quicker, and it
+moves 1.2× as fast (its clips, and its turns with them). The balance sim (40
 fights per monster per party size, 1–10 heroes, playing sensibly) wins at
-least 70 % of the time (98–100 %), the median fight 80–170 s (the orc
-about 115–135 s, the dragon 90–106 s: a big party a little longer, the
+least 70 % of the time (93–100 %), the median fight 80–170 s (the orc
+about 110–135 s, the dragon 88–107 s: a big party a little longer, the
 monster waiting for their turns to play out).
 
 **The end.** Everyone down: they faint, and 8 s later they wake up at the

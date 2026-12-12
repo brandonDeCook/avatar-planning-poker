@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENERGY, MONSTERS, energyMax, ROLES, SKILLS, SLOW, STAGE, act, advance, autoChoice, check, dealRoles, gaugeLeft, movePower, shownBattle, startBattle } from '../battle.js';
+import { ENERGY, MONSTERS, energyMax, ROLES, SKILLS, SLOW, STAGE, act, advance, autoChoice, check, dealRoles, gaugeLeft, movePower, shownBattle, startBattle, turnTimes } from '../battle.js';
 
 /** Dice that replay: a tiny seeded generator. */
 function dice(seed = 1) {
@@ -44,7 +44,7 @@ test('you can act only once your gauge is full, with your own role\'s commands',
   assert.equal(b.log.at(-1).targets[0].id, 'monster');
 });
 
-test('a skill on cooldown waits that many of your turns; a potion runs out', () => {
+test('a skill on cooldown waits that many of your turns; a potion runs out (one a fight)', () => {
   const rand = dice(5);
   const b = startBattle({ monster: 'orc', heroes: heroes(1), now: 0, rand });
   const me = b.heroes[0];
@@ -58,7 +58,6 @@ test('a skill on cooldown waits that many of your turns; a potion runs out', () 
   me.hp = 10;
   assert.equal(act(b, me.id, { skill: 'potion', target: me.id }, turn(), rand), true);
   assert.equal(me.hp, 10 + Math.round(me.maxHp * SKILLS.potion.heal));
-  act(b, me.id, { skill: 'potion', target: me.id }, turn(), rand);
   assert.equal(check(b, me.id, 'potion', me.id, turn()), 'bad-request');
 });
 
@@ -172,6 +171,25 @@ test('the stage: heroes act together; the monster waits for their turns, they fo
   advance(b, after, rand);
   assert.deepEqual([b.log.at(-1).actor, b.log.at(-1).at], [d.id, after]);
   assert.equal(b.queue.length, 0);
+});
+
+test("a Party Attack's blast takes as long however many join", () => {
+  const b = startBattle({ monster: 'orc', heroes: heroes(10), now: 0, rand: dice(53) });
+  const ids = b.heroes.map(h => h.id);
+  const one = turnTimes(b, { actor: ids[0], skill: 'party', joined: ids.slice(0, 1) });
+  assert.deepEqual(turnTimes(b, { actor: ids[0], skill: 'party', joined: ids }), one);
+  assert.equal(one.ends, one.lands + STAGE.after);
+});
+
+test('enraged, the monster moves faster: its turns play out sooner', () => {
+  const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand: dice(47) });
+  const pace = MONSTERS.orc.enrage.pace;
+  for (const skill of ['smash', 'stomp', 'crush', 'windup', 'enrage']) {
+    b.enraged = false;
+    const calm = turnTimes(b, { actor: 'monster', skill });
+    b.enraged = true;
+    assert.deepEqual(turnTimes(b, { actor: 'monster', skill }), { lands: Math.round(calm.lands / pace), ends: Math.round(calm.ends / pace) }, skill);
+  }
 });
 
 test("a turn's results show once they land; a command whose target fell before its turn is dropped, to choose again", () => {

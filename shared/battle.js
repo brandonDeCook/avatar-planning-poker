@@ -52,8 +52,10 @@ export const SKILLS = {
   provoke: { name: 'Provoke', target: 'self', kind: 'buff', taunt: 2 },
   wall: { name: 'Shield Wall', target: 'party', kind: 'buff', guard: 0.5, cooldown: 3 },
   defend: { name: 'Defend', target: 'self', kind: 'buff', guard: 0.5 },
-  potion: { name: 'Potion', target: 'ally', kind: 'heal', heal: 0.5, uses: 2 },
-  // Everyone standing strikes at once, `power` times their own Attack: anyone can call it once the party's ENERGY is full.
+  // One a fight (the user, 2026-12-12).
+  potion: { name: 'Potion', target: 'ally', kind: 'heal', heal: 0.5, uses: 1 },
+  // Everyone standing pours their energy into one blast, `power` times their own Attack: anyone can call it once the
+  // party's ENERGY is full.
   party: { name: 'Party Attack', target: 'enemy', kind: 'party', power: 3 },
 };
 
@@ -71,7 +73,7 @@ export const energyMax = heroes => Math.max(4, Math.round(ENERGY.max * Math.sqrt
  * The monsters: the orc bursts into the tavern, the dragon swoops down on
  * the clearing. `toughness` times the party's threat is its hit points; seconds for its gauge to
  * fill (with four heroes; a bigger party makes it quicker, see `monsterFill`),
- * and quicker still once `enrage` of its life is gone. `moves` it picks
+ * and quicker still once `enrage` of its life is gone (its gauge `fill` times as long, it moving `pace` times as fast).
  * from by weight; a `charge` move winds up a big one (`charged`) that lands
  * on its next turn: time for the tank to Provoke or raise a Shield Wall.
  */
@@ -81,7 +83,7 @@ export const MONSTERS = {
     // A little more to it than the party's threat, for the Party Attack (the balance sim), then 15 % off (the user, 2026-12-11).
     toughness: 1.15 * 0.85,
     fill: 4.2,
-    enrage: { at: 0.5, fill: 0.8 },
+    enrage: { at: 0.5, fill: 0.8, pace: 1.2 },
     moves: [
       { id: 'smash', name: 'Axe Chop', target: 'one', power: 62, weight: 5 },
       { id: 'stomp', name: 'Ground Stomp', target: 'all', power: 30, weight: 2 },
@@ -94,7 +96,7 @@ export const MONSTERS = {
     // Less to it: the breath's chill slows the whole party's damage, more than the Party Attack makes up (the balance sim). It breathes one move in eight (the user). Then 15 % off (the user, 2026-12-11).
     toughness: 0.85 * 0.85,
     fill: 4.4,
-    enrage: { at: 0.5, fill: 0.8 },
+    enrage: { at: 0.5, fill: 0.8, pace: 1.2 },
     moves: [
       { id: 'claw', name: 'Rending Claw', target: 'one', power: 58, weight: 5 },
       { id: 'gust', name: 'Tail Slam', target: 'all', power: 26, weight: 2 },
@@ -122,18 +124,22 @@ const LOG_LENGTH = 12;
  * turns play together (the user: "only wait for the boss to attack and
  * multiple players can attack at a time"); the monster's turn waits for
  * theirs to play out, and theirs wait for its blow to land and the party to
- * flinch (`react`). A Party Attack (everyone running in) plays alone. A
+ * flinch (`react`). A Party Attack (everyone's energy in one blast) plays alone. A
  * turn's `lands` is when (ms into it) its blow, spell or heal lands, so its
  * numbers show; its `ends`, when everyone's back in place. Times from the
  * clips (client/src/render/battleView.js ACTS and LOOKS, anims/battle.glb,
  * the monsters' own): `run` to run in, `home` more to run back and settle,
- * `after` to read a spell's numbers, `stagger` between Party Attack swings.
+ * `after` to read a spell's numbers.
  */
-export const STAGE = { run: 550, home: 250, after: 800, stagger: 120, react: 500 };
+export const STAGE = { run: 550, home: 250, after: 800, react: 500 };
 /** A swing's [lands, done] (ms into its clip): a role's attack, or a Power Strike. */
 const SWING = { fighter: [800, 1370], tank: [800, 1370], mage: [420, 1000], healer: [420, 1000], power: [1300, 2130] };
-/** When a spell, potion or stance lands (ms), cast where the hero stands. */
-const CAST = { fire: 1550, thunder: 600, cure: 800, raise: 800, cura: 1500, potion: 1000, provoke: 300, wall: 300, defend: 0 };
+/**
+ * When a spell, potion or stance lands (ms), cast where the hero stands. A
+ * Party Attack's blast lands once everyone's energy has gathered into it
+ * and it's flown (the same however many join).
+ */
+const CAST = { fire: 1550, thunder: 600, cure: 800, raise: 800, cura: 1500, potion: 1000, provoke: 300, wall: 300, defend: 0, party: 2200 };
 /** Each monster's moves: [lands, ends] (ms), a lunge and back, or a blow at everyone. */
 const BLOWS = {
   orc: { smash: [1200, 2100], stomp: [1150, 2500], crush: [1100, 2000], windup: [0, 1200], enrage: [0, 1400] },
@@ -143,18 +149,16 @@ const BLOWS = {
 /** How long `entry`'s turn takes to play out: { lands, ends } (ms from its start). */
 export function turnTimes(battle, entry) {
   if (entry.actor === 'monster') {
+    // Enraged, it moves `pace` times as fast (its roar too: it's enraged as it roars).
+    const pace = battle.enraged ? MONSTERS[battle.monster].enrage.pace : 1;
     const [lands, ends] = BLOWS[battle.monster][entry.skill];
-    return { lands, ends };
+    return { lands: Math.round(lands / pace), ends: Math.round(ends / pace) };
   }
   const s = SKILLS[entry.skill];
-  if (s.kind !== 'physical' && s.kind !== 'party') return { lands: CAST[entry.skill], ends: CAST[entry.skill] + STAGE.after };
-  // Run in, swing, run back: everyone who joined, a beat apart.
-  const swings = (entry.joined ?? [entry.actor]).map(id => SWING[entry.skill === 'power' ? 'power' : battle.heroes.find(h => h.id === id)?.role] ?? SWING.fighter);
-  const stagger = (swings.length - 1) * STAGE.stagger;
-  return {
-    lands: stagger + STAGE.run + Math.max(...swings.map(([lands]) => lands)),
-    ends: stagger + 2 * STAGE.run + STAGE.home + Math.max(...swings.map(([, done]) => done)),
-  };
+  if (s.kind !== 'physical') return { lands: CAST[entry.skill], ends: CAST[entry.skill] + STAGE.after };
+  // Run in, swing, run back.
+  const [lands, done] = SWING[entry.skill === 'power' ? 'power' : battle.heroes.find(h => h.id === entry.actor)?.role] ?? SWING.fighter;
+  return { lands: STAGE.run + lands, ends: 2 * STAGE.run + STAGE.home + done };
 }
 
 /** Roles for `count` heroes: the first `count` of the deal, shuffled between them. */

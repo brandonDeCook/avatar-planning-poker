@@ -164,7 +164,8 @@ The user's flow (2026-12-10), docs/game-design.md "A round":
 - The dragon's Frost Breath (one move in eight): hurts everyone and chills
   them, gauges at half speed for 20 s. Protocol 7.
 - ⚡ Party Attack (after Omori): Energy fills as the monster hits the
-  party; full, everyone strikes at once for 3× their Attack.
+  party; full, everyone strikes at once for 3× their Attack (since
+  2026-12-12 one energy blast gathered from everyone, see M5.3).
 - No emote spam: wait for your avatar to finish the last one.
 
 ## M5.2 Turn order (2026-12-12)
@@ -173,6 +174,17 @@ The user's flow (2026-12-10), docs/game-design.md "A round":
   for their turns to play out and they for its blow to land (shared/battle.js
   STAGE). Numbers, health and the result show once each turn lands
   (`shownBattle`). Protocol 8.
+
+## M5.3 Energy blast, enraged pace, one Potion (2026-12-12)
+
+- The Party Attack is one energy blast: everyone standing raises their
+  hands and sends motes of their role's colour into an orb above the
+  party, which grows as they arrive and flies at the monster. It lands
+  2.2 s in, however many join (it used to grow with the party).
+- Enraged, the monster moves 1.2× as fast (its clips and its turns).
+- One Potion a fight (was two).
+- The battle view plays turns by the real clock (frames are capped at 0.1 s,
+  so a slow device fell behind the window's numbers).
 
 ## M6 Deploy
 

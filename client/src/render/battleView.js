@@ -50,10 +50,19 @@ export const ACTS = {
   defend: [['Battle_Block', 0.2], ['Idle_Loop', 0.2]],
   wall: [['Battle_Block', 0.2], ['Idle_Loop', 0.2]],
   provoke: [['Battle_Taunt', 1.0], ['Spell_Simple_Shoot', 0.3]],
+  party: [['Battle_Up', 0.6], ['Spell_Simple_Shoot', 0.5]],
 };
 export const CLIP = { idle: 'Idle_Loop', fight: 'Battle_Idle', jog: 'Jog_Fwd_Loop', hit: 'Hit_Chest', down: 'Death01', win: 'Dance_Loop', walk: 'Walk_Loop' };
 /** Seconds: running in to swing, a fireball's flight, a monster's blow landing (without the clips' own timings). */
 const TIME = { run: 0.55, fly: 0.45, monsterSwing: 0.5 };
+/**
+ * The Party Attack's energy blast (s; it lands at the turn's `lands`, 2.2):
+ * motes leave each hero from `send`, `motes` apiece a `gap` apart, and take
+ * `rise` to reach the orb; it swells till `fire`, then flies `fly` at the monster.
+ */
+const BLAST = { send: 0.5, motes: 4, gap: 0.16, rise: 0.55, fire: 1.75, fly: 0.45 };
+/** Each role's energy, as it flies into the blast. */
+const ENERGY_COLOR = { fighter: '#ff9a3d', tank: '#6fb8ff', mage: '#c08bff', healer: '#7dff9a' };
 /** A turn older than this (ms, by the server's clock) when it arrives isn't played (you joined mid-fight). */
 const STALE_MS = 2500;
 /** How fast the camera moves to a new view (per second), and how much it drifts while it's there. */
@@ -158,8 +167,15 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
   let monsterKind = null;
   let lastSeq = 0;
   let time = 0;
-  /** Things to do later: { at (s), fn }. */
+  /** Things to do later: { at (s, by `clock`), fn }. */
   let timers = [];
+  /**
+   * The clock turns play out by (s): the real one, not the frames' (they're
+   * capped, so a slow device would fall behind the server's times and the
+   * window's numbers). `late`: how far behind a turn is as it starts (s).
+   */
+  const clock = () => performance.now() / 1000;
+  let late = 0;
   /** Effects alive now: { object, age, life, tick(e, k) }. */
   let effects = [];
   /** Heroes by id: { role, home, facing, busy (s), down }. */
@@ -170,14 +186,16 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
   let camReady = false;
   const marks = { taunt: new Map(), defend: new Map(), chill: new Map(), target: null, wall: null };
 
-  const later = (seconds, fn) => timers.push({ at: time + seconds, fn });
+  const later = (seconds, fn) => timers.push({ at: clock() + seconds - late, fn });
   const avatarOf = id => people.get(id)?.avatar ?? null;
   const serverNow = () => Date.now() + clockOffset;
   const fighting = () => event && (event.phase === 'battle' || (event.phase === 'over' && event.result !== 'declined'));
+  /** How fast the monster moves: quicker once it's roared, enraged (shared/battle.js `enrage.pace`, its turns' times too). */
+  const pace = () => (event?.battle && event.phase === 'battle' && shownBattle(event.battle, serverNow()).enraged ? MONSTERS[event.monster].enrage.pace : 1);
 
   function effect(object, life, tick) {
     root.add(object);
-    effects.push({ object, age: 0, life, tick });
+    effects.push({ object, born: clock(), age: 0, life, tick });
   }
 
   /** A number pops up over `at` and floats away. */
@@ -511,7 +529,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
     const all = entry.targets.length > 1 || (m.moves.find(mv => mv.id === move) ?? Object.values(m.charged).find(mv => mv.id === move))?.target === 'all';
     const home = monsterSpot().clone();
     const blow = all ? monster.names.attack2 : move === 'crush' ? monster.names.crush ?? monster.names.attack : monster.names.attack;
-    const lands = monster.lands(blow);
+    const lands = monster.lands(blow) / pace();
     // When it lands (s): the rules' time, so the window's numbers change with it.
     const hit = entry.lands / 1000;
     if (!all && entry.targets[0]) {
@@ -559,32 +577,72 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
     }
   }
 
-  /** A Party Attack: everyone who joined runs in, a beat apart, and swings; then one big number for the lot. */
+  /**
+   * A Party Attack: everyone who joined raises their hands and sends their
+   * energy (motes in their role's colour) into one orb above the party,
+   * which swells as each arrives, then flies at the monster: one big number
+   * for the lot.
+   */
   function partyAttack(entry, centre) {
+    const hit = entry.lands / 1000;
+    const party = place.arena.party;
+    // The orb: just over the party's heads, halfway to the monster (clear of the tavern's lamp).
+    const orbAt = new THREE.Vector3(party.x, 2, party.z).lerp(centre.clone().setY(2), 0.5);
+    const joined = (entry.joined ?? [entry.actor]).filter(id => avatarOf(id) && !heroes.get(id)?.down);
+    const total = Math.max(1, joined.length * BLAST.motes);
+    let gathered = 0;
     onSound('charge');
-    (entry.joined ?? [entry.actor]).forEach((id, i) => {
-      const h = heroes.get(id);
-      if (!h || h.down || !avatarOf(id)) return;
-      const start = i * 0.12;
-      const to = monster ? monster.group.position.clone().setY(0) : new THREE.Vector3();
-      to.add(h.home.clone().sub(to).setY(0).setLength(event.monster === 'orc' ? 1.6 : 2.3));
-      later(start, () => run(id, to, TIME.run, monster ? monster.group.position.clone() : null));
-      const [swing, lands] = act(h.role);
-      const done = Math.max(1, (models.clips.get(swing)?.duration ?? 1) - 0.3);
-      later(start + TIME.run, () => avatarOf(id)?.act({ clip: swing }));
-      later(start + TIME.run + Math.max(0, lands - 0.3), () => onSound('swing'));
-      later(start + TIME.run + done, () => run(id, h.home, TIME.run + 0.1, null));
-      later(start + TIME.run * 2 + done + 0.15, () => {
-        const a = avatarOf(id);
-        if (!a || heroes.get(id)?.down) return;
-        a.group.rotation.y = h.facing;
-        a.play(stance(h.role), { fade: 0.2 });
-      });
+    const orb = glowSprite('#fff4b8', 0.2);
+    const halo = glowSprite('#ff8a1f', 0.3);
+    orb.position.copy(orbAt);
+    halo.position.copy(orbAt);
+    orb.material.opacity = halo.material.opacity = 0;
+    // Swells with what's gathered and pulses, then flies and is gone as it lands.
+    const size = () => 0.35 + 1.5 * (gathered / total);
+    effect(orb, hit, (e) => {
+      const t = e.age;
+      const pulse = 1 + Math.sin(t * 22) * 0.06;
+      const k = Math.min(1, Math.max(0, (t - BLAST.fire) / BLAST.fly));
+      e.object.position.lerpVectors(orbAt, centre, k * k);
+      e.object.scale.setScalar(size() * pulse * (1 - k * 0.35));
+      e.object.material.opacity = gathered ? 1 : 0;
     });
-    later(entry.lands / 1000, () => {
+    effect(halo, hit, (e) => {
+      const t = e.age;
+      const k = Math.min(1, Math.max(0, (t - BLAST.fire) / BLAST.fly));
+      e.object.position.copy(orb.position);
+      e.object.scale.setScalar(size() * (1.9 + Math.sin(t * 9) * 0.15) * (1 - k * 0.35));
+      e.object.material.opacity = gathered ? 0.8 : 0;
+    });
+    joined.forEach((id, i) => {
+      const h = heroes.get(id);
+      const color = ENERGY_COLOR[h.role] ?? '#ffffff';
+      const [clip] = act('party');
+      later(i * 0.05, () => avatarOf(id)?.act({ clip }));
+      // A glow in their hands, then their energy rises into the orb, arcing in from where they stand.
+      later(BLAST.send - 0.15, () => burst(heroChest(id, new THREE.Vector3()).add(_v.set(0, 0.5, 0)), color, 1, 0.5));
+      for (let j = 0; j < BLAST.motes; j++) {
+        const start = BLAST.send + j * BLAST.gap + i * 0.03;
+        later(start, () => {
+          const from = heroChest(id, new THREE.Vector3()).add(_v.set(0, 0.5, 0));
+          const bend = new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.8 + Math.random() * 0.5, (Math.random() - 0.5) * 0.8);
+          effect(glowSprite(color, 0.32), BLAST.rise, (e, k) => {
+            e.object.position.lerpVectors(from, orbAt, k * k).addScaledVector(bend, Math.sin(k * Math.PI));
+            e.object.scale.setScalar(0.32 * (1 - k * 0.5));
+          });
+          later(BLAST.rise, () => {
+            gathered++;
+            burst(orbAt, color, 0.9, 0.3);
+          });
+        });
+      }
+    });
+    later(BLAST.fire, () => onSound('cast'));
+    later(hit, () => {
       const t = entry.targets[0];
       if (!t || !monster) return;
       popNumber(centre.clone().add(_v.set(0, monster.height * 0.45, 0)), `${t.amount}!`, '#ffd23f');
+      burst(centre, '#ffffff', 4, 0.8);
       burst(centre, '#fff27a', 3.2, 0.7);
       burst(centre, '#ff9d2e', 2.2, 0.5);
       monster.act(monster.names.hit);
@@ -860,8 +918,11 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
           if (entry.seq <= lastSeq) continue;
           lastSeq = entry.seq;
           if (serverNow() - entry.at > STALE_MS) continue;
+          // Caught up to the server's time (a little: it arrived late), so it lands when the window says.
+          late = Math.min(0.5, Math.max(0, (serverNow() - entry.at) / 1000));
           if (entry.actor === 'monster') playMonsterTurn(entry);
           else playHeroTurn(entry);
+          late = 0;
         }
       }
       updateMarks();
@@ -869,8 +930,9 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
     /** Moves everything on by `dt` seconds. */
     tick(dt) {
       time += dt;
-      const due = timers.filter(t => t.at <= time);
-      timers = timers.filter(t => t.at > time);
+      const now = clock();
+      const due = timers.filter(t => t.at <= now);
+      timers = timers.filter(t => t.at > now);
       for (const t of due) t.fn();
       if (monster) {
         if (monsterMove) {
@@ -908,7 +970,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
             if (place.arena.monster.y > 0 && fight && event.result !== 'won') p.y = place.arena.monster.y + Math.sin(time * 1.3) * 0.25;
           }
         }
-        monster.tick(dt);
+        monster.tick(dt * pace());
         if (tintLeft > 0) tintLeft -= dt;
       }
       // Heroes running in and out.
@@ -948,7 +1010,7 @@ export function createBattleView({ scene, models, people, onSound = () => {} }) 
         marks.wall.material.opacity = 0.25 + Math.sin(time * 3) * 0.08;
       }
       for (const e of effects) {
-        e.age += dt;
+        e.age = now - e.born;
         e.tick(e, Math.min(1, e.age / e.life));
       }
       for (const e of effects.filter(x => x.age >= x.life)) {

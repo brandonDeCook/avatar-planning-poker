@@ -55,7 +55,7 @@ export function turnText(battle, monster, entry) {
     }
     case 'cure': return `${who} casts Cure on ${name(t?.id)}: ${t?.amount ? `+${t.amount}` : 'already well'}`;
     case 'potion': return t?.id === entry.actor ? `${who} drinks a Potion: +${t.amount}` : `${who} gives ${name(t?.id)} a Potion: +${t?.amount ?? 0}`;
-    case 'party': return `${who} calls a Party Attack! All ${entry.joined?.length ?? ''} strike together: ${t?.amount ?? ''}`;
+    case 'party': return `${who} calls a Party Attack! All ${entry.joined?.length ?? ''} pour their energy into one blast: ${t?.amount ?? ''}`;
     default: return `${who}: ${skill.name}! ${t?.amount ?? ''}${t?.crit ? ' Critical!' : ''}`;
   }
 }
@@ -167,7 +167,7 @@ export function createBattleHud({ actions, audio }) {
       case 'wall': return `Its next blow does half to everyone.${cd}`;
       case 'defend': return 'Take half from its next blow at you, until your next turn.';
       case 'potion': return `Heal someone (or yourself) ${s.heal * 100}%. ${s.uses} a fight.`;
-      case 'party': return `Everyone standing strikes at once, ${s.power}× their Attack. Needs full Energy (it fills as the monster hits the party).`;
+      case 'party': return `Everyone standing pours their energy into one blast, ${s.power}× their Attack. Needs full Energy (it fills as the monster hits the party).`;
       default: return s.name;
     }
   }
