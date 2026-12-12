@@ -3,12 +3,13 @@
 // the real buttons and keys, and fails on any page error. A round: the host
 // writes the story, one plays a card by typing it, the other clicks one, the
 // host reveals. Then a monster: summoned, voted on, fought. Then the host
-// leaves, opens another room and fights again. All along, the page must ask
-// for frames at no more than MAX_FRAME_RATIO times the rate it did at the
-// table: the table's loop plus the fight menu's (2026-12-11: the menu's loop
-// doubled with every message, 80,000 frames a second by the third fight; put
-// back, this test sees 3.4 times at the fight's start, 6.6 times 15 s on). A
-// screenshot of the end is saved.
+// leaves, opens another room and fights again. All along, the page may run
+// at most one more frame loop than it did at the table: the fight menu's
+// (2026-12-11: the menu's loop doubled with every message, 80,000 frames a
+// second by the third fight). A loop is a frame callback that asks for the
+// next frame, counted per frame drawn, so a slow machine counts the same as
+// a fast one (frames asked for a second, against the table's, tripped on CI
+// with no leak at all: 2.4 times). A screenshot of the end is saved.
 //
 // Usage: npm run smoke:browser -- <client url> [screenshot.png]
 // (the server it talks to must allow the client's origin; CHROME_PATH picks the browser)
@@ -24,8 +25,8 @@ if (!clientUrl) {
   process.exit(1);
 }
 const PORT = 9334;
-/** Frames asked for in a fight, at most, as a multiple of the table's: its loop and the fight menu's, so 2. */
-const MAX_FRAME_RATIO = 2.5;
+/** Frame loops in a fight, at most, over the table's: the fight menu's is one (a little over, for rounding). */
+const MAX_EXTRA_LOOPS = 1.5;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function chromePath() {
@@ -103,8 +104,8 @@ async function tab(name) {
   });
   await send('Runtime.enable');
   await send('Page.enable');
-  // Frames asked for, counted (the leak this test guards against).
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__asks = 0; { const ask = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => { window.__asks++; return ask(f); }; }' });
+  // Frames drawn, and frames asked for from inside a frame callback: loops (the leak this test guards against).
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__frames = 0; window.__loops = 0; { const ask = window.requestAnimationFrame.bind(window); let inside = false; let last = -1; window.requestAnimationFrame = (f) => { if (inside) window.__loops++; return ask((t) => { if (t !== last) { last = t; window.__frames++; } inside = true; try { f(t); } finally { inside = false; } }); }; }' });
   const evaluate = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
   const t = {
     errors,
@@ -133,11 +134,13 @@ async function tab(name) {
   return t;
 }
 
-/** Frames asked for a second over the next few seconds. */
-async function frameAsks(t) {
-  const before = await t.evaluate('window.__asks');
+/** Frame loops running, and frames drawn a second, over the next few seconds. */
+async function frameLoops(t) {
+  const count = () => t.evaluate('[window.__loops, window.__frames]');
+  const [loops, frames] = await count();
   await sleep(3000);
-  return ((await t.evaluate('window.__asks')) - before) / 3;
+  const [loopsAfter, framesAfter] = await count();
+  return { loops: (loopsAfter - loops) / Math.max(1, framesAfter - frames), fps: (framesAfter - frames) / 3 };
 }
 
 // The page must be up (CI starts `vite preview` just before).
@@ -203,12 +206,12 @@ try {
   log(`round: ${await host.evaluate("document.querySelector('.panel.result').textContent")}`);
 
   // A monster, then another after a change of room.
-  const table = await frameAsks(host);
-  log(`at the table: ${table.toFixed(0)} frames asked for a second`);
+  const table = await frameLoops(host);
+  log(`at the table: ${table.loops.toFixed(1)} frame loops (${table.fps.toFixed(0)} frames a second)`);
   const frames = async (when) => {
-    const rate = await frameAsks(host);
-    log(`${when}: ${rate.toFixed(0)} frames asked for a second`);
-    if (rate > table * MAX_FRAME_RATIO) fail(`${when}, the page asks for ${rate.toFixed(0)} frames a second, ${(rate / table).toFixed(1)} times the table's: a loop that never stops`);
+    const { loops, fps } = await frameLoops(host);
+    log(`${when}: ${loops.toFixed(1)} frame loops (${fps.toFixed(0)} frames a second)`);
+    if (loops > table.loops + MAX_EXTRA_LOOPS) fail(`${when}, the page runs ${loops.toFixed(1)} frame loops, the table ${table.loops.toFixed(1)}: a loop that never stops`);
   };
   await fight(host, [host, guest]);
   await frames('fight 1');
