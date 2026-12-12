@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENERGY, MONSTERS, energyMax, ROLES, SKILLS, SLOW, act, advance, autoChoice, check, dealRoles, gaugeLeft, movePower, startBattle } from '../battle.js';
+import { ENERGY, MONSTERS, energyMax, ROLES, SKILLS, SLOW, STAGE, act, advance, autoChoice, check, dealRoles, gaugeLeft, movePower, shownBattle, startBattle } from '../battle.js';
 
 /** Dice that replay: a tiny seeded generator. */
 function dice(seed = 1) {
@@ -137,6 +137,85 @@ test('the monster takes its turn when its gauge fills; a wind-up lands next turn
   assert.equal(b.charging, null);
 });
 
+/** When the monster can next swing: its gauge full and the stage free. */
+const free = b => Math.max(b.readyAt, b.busyUntil);
+
+test('the stage: heroes act together; the monster waits for their turns, they for its blow; all in the order chosen', () => {
+  const rand = dice(41);
+  const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand });
+  const [a, c, d] = b.heroes;
+  const t = 10000;
+  for (const h of b.heroes) h.readyAt = t;
+  b.readyAt = 1e9;
+  // Two at once: both play now.
+  act(b, a.id, { skill: 'defend' }, t, rand);
+  act(b, c.id, { skill: 'attack' }, t, rand);
+  assert.deepEqual(b.log.slice(-2).map(e => [e.actor, e.at]), [[a.id, t], [c.id, t]]);
+  const swing = b.log.at(-1);
+  assert.equal(b.busyUntil, t + swing.ends);
+  // The monster's gauge fills while the swing plays: it waits for it to play out.
+  b.readyAt = t + 500;
+  advance(b, t + 500, rand);
+  assert.deepEqual(b.queue, [{ id: 'monster' }]);
+  // Chosen after it filled: waits behind it.
+  act(b, d.id, { skill: 'attack' }, t + 600, rand);
+  assert.deepEqual(b.queue.map(q => q.id), ['monster', d.id]);
+  assert.equal(advance(b, t + swing.ends - 1, rand), false);
+  advance(b, t + swing.ends, rand);
+  const blow = b.log.at(-1);
+  assert.equal(blow.actor, 'monster');
+  assert.equal(blow.at, t + swing.ends);
+  // Then once its blow's landed and the party's flinched.
+  const after = blow.at + Math.min(blow.ends, blow.lands + STAGE.react);
+  advance(b, after - 1, rand);
+  assert.deepEqual(b.queue.map(q => q.id), [d.id]);
+  advance(b, after, rand);
+  assert.deepEqual([b.log.at(-1).actor, b.log.at(-1).at], [d.id, after]);
+  assert.equal(b.queue.length, 0);
+});
+
+test("a turn's results show once they land; a command whose target fell before its turn is dropped, to choose again", () => {
+  const rand = dice(43);
+  const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand });
+  const fighter = b.heroes.find(h => h.role === 'fighter');
+  const healer = b.heroes.find(h => h.role === 'healer');
+  const mage = b.heroes.find(h => h.role === 'mage');
+  const t = 10000;
+  for (const h of b.heroes) h.readyAt = 1e9;
+  b.readyAt = 1e9;
+  fighter.readyAt = t;
+  const hp = b.hp;
+  act(b, fighter.id, { skill: 'attack' }, t, rand);
+  const swing = b.log.at(-1);
+  assert.ok(b.hp < hp);
+  assert.equal(shownBattle(b, t + swing.lands - 1).hp, hp, 'not until the blow lands');
+  assert.equal(shownBattle(b, t + swing.lands).hp, b.hp);
+
+  // The monster's gauge fills meanwhile, marked for the mage; then the healer Cures the mage: both wait their turn.
+  mage.hp = 1;
+  b.readyAt = t + 100;
+  b.charging = { move: 'crush', target: mage.id };
+  advance(b, t + 100, rand);
+  healer.readyAt = t;
+  assert.equal(act(b, healer.id, { skill: 'cure', target: mage.id }, t + 200, rand), true);
+  assert.deepEqual(b.queue.map(q => q.id), ['monster', healer.id]);
+  assert.equal(check(b, healer.id, 'attack', null, t + 300), 'not-ready', 'one command at a time');
+  advance(b, b.busyUntil, rand);
+  const blow = b.log.at(-1);
+  assert.equal(blow.skill, 'crush');
+  assert.equal(mage.hp, 0);
+  const seen = at => shownBattle(b, at).heroes.find(h => h.id === mage.id);
+  assert.deepEqual([seen(blow.at + blow.lands - 1).hp, seen(blow.at + blow.lands - 1).readyAt], [1, 1e9], 'standing until it lands');
+  assert.equal(shownBattle(b, blow.at + blow.lands - 1).energy, 0);
+  assert.equal(seen(blow.at + blow.lands).hp, 0);
+  assert.equal(shownBattle(b, blow.at + blow.lands).energy, 1);
+  const after = blow.at + blow.lands + STAGE.react;
+  advance(b, after, rand);
+  assert.equal(b.queue.length, 0, 'the Cure is dropped');
+  assert.equal(b.log.at(-1), blow);
+  assert.equal(check(b, healer.id, 'raise', mage.id, after), true, 'and the healer chooses again');
+});
+
 test('a provoking tank takes the marked blow, armoured; a shield wall halves the next one', () => {
   const rand = dice(11);
   const b = startBattle({ monster: 'orc', heroes: heroes(4), now: 0, rand });
@@ -145,7 +224,7 @@ test('a provoking tank takes the marked blow, armoured; a shield wall halves the
   b.charging = { move: 'crush', target: other.id };
   act(b, tank.id, { skill: 'provoke' }, tank.readyAt, rand);
   for (const h of b.heroes) h.readyAt = 1e9;
-  advance(b, b.readyAt, () => 0.5);
+  advance(b, free(b), () => 0.5);
   const crush = MONSTERS.orc.charged.crush;
   assert.equal(b.log.at(-1).targets[0].id, tank.id);
   assert.equal(b.log.at(-1).targets[0].amount, Math.round(movePower(crush, 4) * 0.75));
@@ -157,7 +236,7 @@ test('a provoking tank takes the marked blow, armoured; a shield wall halves the
   tank.taunt = 0;
   b.charging = { move: 'crush', target: other.id };
   for (const h of b.heroes) h.readyAt = 1e9;
-  advance(b, b.readyAt, () => 0.5);
+  advance(b, free(b), () => 0.5);
   assert.equal(b.log.at(-1).targets[0].amount, Math.round(movePower(crush, 4) * 0.5));
   assert.equal(b.wall, 0, 'the wall takes one blow');
 });
@@ -199,10 +278,11 @@ test('Frost Breath hurts everyone and chills them: gauges fill at half pace for 
   for (const h of [a, c, e]) assert.equal(h.slowUntil, now + SLOW.ms);
   assert.equal(gaugeLeft(a, now), 4000, 'the bar is as long as before: it just moves slower');
   assert.equal(gaugeLeft(a, now + 4000), 2000);
-  // Your next turn while chilled (19 s of it left): a whole gauge (dice in the middle: exactly its role's), all of it at half pace.
+  // Your next turn while chilled, once the breath has landed (18 s of it left): a whole gauge (dice in the middle:
+  // exactly its role's), all of it at half pace.
   const middle = () => 0.5;
-  act(b, c.id, { skill: 'defend' }, now + 1000, middle);
-  assert.equal(c.readyAt, now + 1000 + 2 * ROLES[c.role].fill * 1000);
+  act(b, c.id, { skill: 'defend' }, now + 2000, middle);
+  assert.equal(c.readyAt, now + 2000 + 2 * ROLES[c.role].fill * 1000);
   // Once it wears off, gauges fill at the normal pace again.
   const after = now + SLOW.ms + 1;
   act(b, a.id, { skill: 'defend' }, after, middle);
@@ -241,13 +321,19 @@ test('half its life gone, the monster enrages; at none the party wins; everyone 
   const rand = dice(17);
   const b = startBattle({ monster: 'orc', heroes: heroes(2), now: 0, rand });
   b.hp = Math.floor(b.maxHp / 2) + 1;
+  b.readyAt = 1e9;
   const f = b.heroes.find(h => h.role === 'fighter');
   act(b, f.id, { skill: 'attack' }, f.readyAt, rand);
   assert.equal(b.enraged, true);
-  assert.ok(b.log.some(e => e.skill === 'enrage'));
+  // It roars once the blow's played out.
+  assert.ok(!b.log.some(e => e.skill === 'enrage'));
+  advance(b, b.busyUntil, rand);
+  assert.equal(b.log.at(-1).skill, 'enrage');
   b.hp = 1;
-  act(b, f.id, { skill: 'attack' }, f.readyAt, rand);
+  const last = f.readyAt;
+  act(b, f.id, { skill: 'attack' }, last, rand);
   assert.equal(b.result, 'won');
+  assert.equal(b.busyUntil, last + b.log.at(-1).ends, 'decided, but the fight\'s over once the last blow has played out');
   assert.equal(check(b, f.id, 'attack', null, 1e9), 'bad-request', 'nothing more once it\'s over');
 
   const c = startBattle({ monster: 'orc', heroes: heroes(2), now: 0, rand });

@@ -1,4 +1,4 @@
-import { MONSTERS, ROLES, SKILLS, gaugeLeft } from '../../../shared/battle.js';
+import { MONSTERS, ROLES, SKILLS, gaugeLeft, shownBattle } from '../../../shared/battle.js';
 import { h } from './dom.js';
 
 // The monster fight's screen (the user's idea, 2026-12-11; the rules are
@@ -6,7 +6,9 @@ import { h } from './dom.js';
 // the monster's health up top, what just happened under it, the party's
 // window at the bottom (everyone's hit points and time gauge), and your
 // commands once your gauge is full. Re-rendered from each state; the gauges
-// fill smoothly between states (`frame`). Number keys pick a command.
+// fill smoothly between states (`frame`). Number keys pick a command. It
+// shows the battle as the party sees it (`shownBattle`): a turn's numbers,
+// and its line in the message box, once it lands on screen.
 //
 // `createBattleHud({ actions, audio })` → { el, set(state), hide() }
 
@@ -64,8 +66,10 @@ export function createBattleHud({ actions, audio }) {
   let clockOffset = 0;
   /** A command waiting for its target: its skill. */
   let picking = null;
-  /** Sent a command: the menu waits for the server's answer. */
+  /** Sent a command: the menu waits for the server's answer ('queued': it's waiting its turn). */
   let sent = false;
+  /** Turns still to land when last drawn: one landing redraws. */
+  let pending = 0;
   let message = { text: '', until: 0, seq: 0 };
   let raf = 0;
   /** The gauges to fill each frame: [{ bar, hero }]. */
@@ -75,7 +79,9 @@ export function createBattleHud({ actions, audio }) {
   let resultTimer = null;
 
   const now = () => Date.now() + clockOffset;
-  const me = () => state?.event?.battle?.heroes.find(x => x.id === state.you?.id) ?? null;
+  const shown = () => shownBattle(state.event.battle, now());
+  const me = () => (state?.event?.battle ? shown().heroes.find(x => x.id === state.you?.id) ?? null : null);
+  const landing = battle => battle.log.filter(e => e.at + (e.lands ?? 0) > now()).length;
 
   /** How full a hero's gauge is (0–1): full only once the server says it is. */
   function fill(hero) {
@@ -119,7 +125,7 @@ export function createBattleHud({ actions, audio }) {
   }
 
   function commands(hero) {
-    const battle = state.event.battle;
+    const battle = shown();
     const role = ROLES[hero.role];
     if (picking) {
       const s = SKILLS[picking];
@@ -137,7 +143,7 @@ export function createBattleHud({ actions, audio }) {
         const s = SKILLS[skill];
         const wait = hero.cooldowns[skill] ?? 0;
         const left = s.uses ? s.uses - (hero.used[skill] ?? 0) : null;
-        const charged = skill === 'party' && battle.energy >= battle.energyMax;
+        const charged = skill === 'party' && battle.energy >= battle.energyMax && state.event.battle.energy >= battle.energyMax;
         const off = wait > 0 || left === 0 || (skill === 'raise' && !anyFallen) || (skill === 'party' && !charged);
         const note = wait > 0 ? ` (${wait})` : left !== null ? ` ×${left}` : '';
         return h(`button.small.command${skill === 'attack' ? '.main' : ''}${charged ? '.charged' : ''}`, {
@@ -199,9 +205,10 @@ export function createBattleHud({ actions, audio }) {
       return;
     }
 
-    const battle = ev.battle;
+    const battle = shownBattle(ev.battle, now());
     const hero = me();
-    const latest = battle.log.at(-1);
+    pending = landing(ev.battle);
+    const latest = battle.log.filter(e => e.at + (e.lands ?? 0) <= now()).at(-1);
     if (latest && latest.seq !== message.seq) {
       message = { text: turnText(battle, ev.monster, latest), until: Date.now() + MESSAGE_MS, seq: latest.seq };
     }
@@ -243,8 +250,10 @@ export function createBattleHud({ actions, audio }) {
       startFrames();
       return;
     }
+    const queued = ev.battle.queue?.find(q => q.id === hero?.id);
     if (hero && hero.hp <= 0) bottom = h('p.panel.battleNote', 'You\'re down! A healer can Raise you.');
-    else if (hero && !intro && fill(hero) >= 1 && !sent) bottom = commands(hero);
+    else if (queued) bottom = h('p.panel.battleNote', `${SKILLS[queued.skill].name}: waiting your turn…`);
+    else if (hero && !intro && fill(hero) >= 1 && !sent && !ev.battle.result) bottom = commands(hero);
     else if (hero) bottom = h('p.panel.battleNote', intro ? `You're the ${ROLES[hero.role].name}.` : 'Waiting for your gauge…');
     else bottom = h('p.panel.battleNote', 'You\'re watching the fight.');
     menu = bottom;
@@ -270,7 +279,11 @@ export function createBattleHud({ actions, audio }) {
       const f = fill(hero);
       bar.style.width = `${f * 100}%`;
       bar.parentElement.classList.toggle('full', f >= 1);
-      row.classList.toggle('chilled', hero.hp > 0 && hero.slowUntil > now());
+      row.classList.toggle('chilled', hero.hp > 0 && hero.chilled && hero.slowUntil > now());
+    }
+    if (landing(state.event.battle) !== pending) {
+      render();
+      return;
     }
     const hero = me();
     const ready = !!hero && fill(hero) >= 1 && now() >= state.event.startsAt;
@@ -327,6 +340,12 @@ export function createBattleHud({ actions, audio }) {
       // A command answered (the gauge restarted), or a new fight: the menu can open again.
       const mine = ev?.battle?.heroes.find(x => x.id === s.you?.id);
       if (!mine || mine.readyAt > now()) sent = false;
+      else if (ev.battle.queue?.some(q => q.id === mine.id)) sent = 'queued';
+      else if (sent === 'queued') {
+        // Dropped as its turn came (its target fell first): choose again.
+        sent = false;
+        audio?.play('error');
+      }
       if (ev?.phase !== 'battle') picking = null;
       if (!before || before.phase !== ev?.phase) {
         clearInterval(resultTimer);

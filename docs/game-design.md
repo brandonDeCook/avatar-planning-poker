@@ -308,6 +308,20 @@ Every gauge fills ±8 % at random. Defend halves the blows on you till your next
 is taken for them (the user, 2026-12-11): a full gauge waits until you
 pick a command, even if you've left (the monster keeps swinging).
 
+**Turn order** (the user, 2026-12-12: the monster's blow and a hero's
+swing played at once, and victory showed before the last blow landed).
+Turns start in the order they're chosen, a command clicked or the
+monster's gauge filling (`STAGE`). Heroes' turns play together, as soon
+as they're clicked; the monster waits for theirs to play out (everyone
+back in place), and theirs wait for its blow to land and the party to
+flinch (0.5 s). A Party Attack plays alone. A command waiting its turn
+says so ("Fire: waiting your turn…"); if its target falls first, it's
+dropped and you choose again. Each turn's numbers show, in the window and
+over heads, when its blow, spell or heal lands (`lands`, from the clips:
+a sword swing 1.35 s in, a fireball 1.55 s, the orc's axe 1.2 s), and
+victory or defeat once the deciding turn has played out. Your gauge
+starts again as your turn starts.
+
 | Monster | Gauge (s, 4 heroes) | Moves (weight) | Wind-up |
 |---|---|---|---|
 | Orc Brute | 4.2 | Axe Chop 62 at one (5), Ground Stomp 30 at all (2) | Winds Up (1.4), then Crushing Blow 165 at one |
@@ -329,8 +343,9 @@ its blows at one hero √(n/4) times as hard, at everyone √(4/n) times, and
 by party size ×0.5, 0.8, 0.8, 1, 1, 1, 1.05, 1.1, 1.1, 1.15. At half its
 hit points it **enrages**: its gauge 20 % quicker. The balance sim (40
 fights per monster per party size, 1–10 heroes, playing sensibly) wins at
-least 70 % of the time (88–100 %), the median fight 80–170 s (the orc
-about 100–130 s, the dragon 88–98 s).
+least 70 % of the time (98–100 %), the median fight 80–170 s (the orc
+about 115–135 s, the dragon 90–106 s: a big party a little longer, the
+monster waiting for their turns to play out).
 
 **The end.** Everyone down: they faint, and 8 s later they wake up at the
 table. The monster beaten: it falls, the party dances, 8 s. Then the round

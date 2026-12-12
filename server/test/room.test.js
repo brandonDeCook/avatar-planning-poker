@@ -363,17 +363,25 @@ test('the fight: commands once it starts, the monster\'s turns on the tick, then
   assert.equal(r.command(hero.id, { skill: 'attack' }, hero.readyAt), true);
   assert.ok(battle.hp < battle.maxHp);
   assert.equal(r.command(hero.id, { skill: 'attack' }, hero.readyAt - 1), 'bad-request', 'not ready again yet');
-  assert.equal(r.tickEvent(battle.readyAt), true);
+  // The monster swings once the hero's swing has played out (shared/battle.js STAGE).
+  assert.equal(r.tickEvent(Math.max(battle.readyAt, battle.busyUntil)), true);
   assert.equal(battle.log.at(-1).actor, 'monster');
 
   battle.hp = 1;
-  const at = Math.max(hero.readyAt, 0);
+  const at = Math.max(hero.readyAt, battle.busyUntil);
   r.command(hero.id, { skill: 'attack' }, at);
+  // Won, but not over until the winning blow has played out (2026-12-12: victory showed before it landed).
+  assert.equal(battle.result, 'won');
+  assert.equal(r.event.phase, 'battle');
+  const done = battle.busyUntil;
+  assert.ok(done > at);
+  assert.equal(r.tickEvent(done - 1), false);
+  assert.equal(r.tickEvent(done), true);
   assert.equal(r.event.phase, 'over');
   assert.equal(r.event.result, 'won');
   assert.equal(r.view('p1').event.result, 'won');
-  assert.equal(r.tickEvent(at + EVENT.overMs - 1), false);
-  assert.equal(r.tickEvent(at + EVENT.overMs), true);
+  assert.equal(r.tickEvent(done + EVENT.overMs - 1), false);
+  assert.equal(r.tickEvent(done + EVENT.overMs), true);
   assert.equal(r.event, null);
   assert.equal(r.view('p0').event, null);
   assert.equal(r.story('p0', 'Back to work'), true);

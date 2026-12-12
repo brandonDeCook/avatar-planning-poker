@@ -167,6 +167,13 @@ The user's flow (2026-12-10), docs/game-design.md "A round":
   party; full, everyone strikes at once for 3× their Attack.
 - No emote spam: wait for your avatar to finish the last one.
 
+## M5.2 Turn order (2026-12-12)
+
+- Turns start in the order chosen; heroes act together, the monster waits
+  for their turns to play out and they for its blow to land (shared/battle.js
+  STAGE). Numbers, health and the result show once each turn lands
+  (`shownBattle`). Protocol 8.
+
 ## M6 Deploy
 
 - Azure setup (docs/deployment.md): the user runs the `az` commands.

@@ -304,14 +304,14 @@ export function createRoom({ code, deck, scene, rand = Math.random }) {
     /** Your command in the fight, once your gauge is full. */
     command(id, { skill, target } = {}, now) {
       if (event?.phase !== 'battle' || now < event.startsAt) return 'bad-request';
-      const result = battleAct(event.battle, id, { skill, target }, now, rand);
-      if (result === true && event.battle.result) end(event.battle.result, now);
-      return result === true ? true : 'bad-request';
+      // In line or playing; a winning blow ends the fight once it's played out (tickEvent).
+      return battleAct(event.battle, id, { skill, target }, now, rand) === true ? true : 'bad-request';
     },
 
     /**
      * Called by the transport's timer while a monster's here: the vote runs
-     * out, the monster takes its turn, it ends. Whether anything changed.
+     * out, turns start (the monster's, ones waiting their turn), it ends once
+     * the deciding turn has played out. Whether anything changed.
      */
     tickEvent(now) {
       if (!event) return false;
@@ -323,7 +323,10 @@ export function createRoom({ code, deck, scene, rand = Math.random }) {
       if (event.phase === 'battle') {
         if (now < event.startsAt) return false;
         const changed = battleAdvance(event.battle, now, rand);
-        if (event.battle.result) end(event.battle.result, now);
+        if (event.battle.result && now >= event.battle.busyUntil) {
+          end(event.battle.result, now);
+          return true;
+        }
         return changed;
       }
       if (now < event.until) return false;
